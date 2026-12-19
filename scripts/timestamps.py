@@ -41,26 +41,36 @@ def extract_timestamps(audio_path: str, model_name: str = "base", language: str 
     chunk_words = []
     chunk_start = None
 
+    def _flush_chunk(group):
+        if not group:
+            return
+        word_texts = [item["word"] for item in group]
+        # Emit one sub-chunk per spoken word so templates highlight the active word in sync
+        for idx, item in enumerate(group):
+            w_start = item["start"]
+            w_end = group[idx + 1]["start"] if idx + 1 < len(group) else item["end"]
+            if w_end <= w_start:
+                w_end = round(w_start + 0.12, 3)
+            caption_chunks.append({
+                "text": " ".join(word_texts),
+                "words": word_texts,
+                "active": idx,
+                "start": round(w_start, 3),
+                "end": round(w_end, 3),
+            })
+
     for w in words:
         if chunk_start is None:
             chunk_start = w["start"]
-        chunk_words.append(w["word"])
+        chunk_words.append(w)
 
         if len(chunk_words) >= 3 or w["word"].endswith(('.', '!', '?', ',')):
-            caption_chunks.append({
-                "text": " ".join(chunk_words),
-                "start": round(chunk_start, 3),
-                "end": round(w["end"], 3),
-            })
+            _flush_chunk(chunk_words)
             chunk_words = []
             chunk_start = None
 
     if chunk_words:
-        caption_chunks.append({
-            "text": " ".join(chunk_words),
-            "start": round(chunk_start, 3),
-            "end": round(words[-1]["end"], 3),
-        })
+        _flush_chunk(chunk_words)
 
     return {
         "full_text": result["text"].strip(),

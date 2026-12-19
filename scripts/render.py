@@ -46,8 +46,8 @@ def render_with_hyperframes(project_dir: str, output_path: str):
     if not npx:
         return False
 
-    print(f"[render] Using HyperFrames renderer")
-    print(f"[render] Project: {project_dir}")
+    print(f"[render] Using HyperFrames renderer", flush=True)
+    print(f"[render] Project: {project_dir}", flush=True)
 
     result = subprocess.run(
         [npx, "--yes", "hyperframes@0.10.49", "render"],
@@ -59,11 +59,11 @@ def render_with_hyperframes(project_dir: str, output_path: str):
         print(f"[render] HyperFrames error:\n{result.stderr[-500:]}", file=sys.stderr)
         return False
 
+    # Search ONLY inside the project directory and its renders/ subfolder
+    # NEVER search export/ — that contains previously finished videos
     proj_name = Path(project_dir).name
     search_dirs = [
-        Path(project_dir).parent.parent / "export",
-        Path(project_dir).parent / "export",
-        BASE_DIR / "export",
+        Path(project_dir) / "renders",
         Path(project_dir),
     ]
 
@@ -72,7 +72,8 @@ def render_with_hyperframes(project_dir: str, output_path: str):
         if not search_dir.exists():
             continue
         for pattern in [f"{proj_name}*.mp4", "*.mp4"]:
-            candidates = sorted(search_dir.glob(pattern), key=lambda p: p.stat().st_mtime, reverse=True)
+            candidates = [f for f in search_dir.glob(pattern) if f.name != "final.mp4"]
+            candidates = sorted(candidates, key=lambda p: p.stat().st_mtime, reverse=True)
             if candidates:
                 rendered = candidates[0]
                 break
@@ -81,11 +82,15 @@ def render_with_hyperframes(project_dir: str, output_path: str):
 
     if rendered and str(rendered.resolve()) != str(Path(output_path).resolve()):
         shutil.copy2(str(rendered), output_path)
+        print(f"[render] Found render: {rendered}", flush=True)
 
     if Path(output_path).exists():
         size_kb = os.path.getsize(output_path) // 1024
         print(f"[render] Output: {output_path} ({size_kb}KB)")
         return True
+
+    print("[render] HyperFrames render completed but output not found", file=sys.stderr)
+    return False
 
     print("[render] HyperFrames render completed but output not found", file=sys.stderr)
     return False

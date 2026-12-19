@@ -20,6 +20,12 @@ Load these 5 skills for every video generation task:
 4. `/captions-overlay` — Captions are an OVERLAY on top of the film, not a reserved band. Use the drop/rail/embed model. Lower-third placement (74%-82% height).
 5. `/ffmpeg` — Final loudness pass: normalize to -14.0 LUFS, -1.0 dBTP. Mix voice + BGM (vol 0.14) + SFX (-18 to -14 dB).
 
+**Always-on visual rules (applied by templates automatically):**
+
+- **Stacking accumulation** (`/motion-doctrine` + `/cut-the-curve` waterfall): Consecutive scenes are grouped into stacks of 3. Within a stack, each element enters and STAYS visible — the next element slides in below it. All 3 elements are visible simultaneously. After 3 beats, the entire stack fades out together and the next stack begins. This prevents text from flashing and disappearing.
+- **No solo flash**: A scene must be visible for at least 1.0 second. No element should appear and vanish in under 0.5s.
+- **Group exit only**: Individual scenes within a stack never fade out alone. Only the group wrapper exits.
+
 ### Tier 2 — Standard (load for published reels)
 
 Load Tier 1 plus these 7 skills:

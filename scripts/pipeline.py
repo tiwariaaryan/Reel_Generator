@@ -28,18 +28,31 @@ EXPORT_DIR = BASE_DIR / "export"
 def run_step(name: str, cmd: list, **kwargs):
     print(f"[STEP] {name}", flush=True)
     result = subprocess.run(cmd, capture_output=True, text=True, **kwargs)
-    if result.returncode != 0:
-        print(f"[ERROR] {name} failed: {result.stderr[-300:]}", file=sys.stderr, flush=True)
-        return False
     if result.stdout:
         for line in result.stdout.strip().split('\n'):
             print(f"  {line}", flush=True)
+    if result.returncode != 0:
+        print(f"[ERROR] {name} failed:\n{result.stderr[-1200:]}", file=sys.stderr, flush=True)
+        return False
     print(f"[DONE] {name}", flush=True)
     return True
 
 
 def slugify(text: str) -> str:
-    return "-".join(text.lower().split()[:5]).replace("'", "").replace('"', '')
+    import re
+    words = re.sub(r'[^a-z0-9\s-]', '', text.lower()).split()[:5]
+    return "-".join(words) or "reel"
+
+
+def _get_audio_duration(path: str) -> float:
+    result = subprocess.run(
+        ["ffprobe", "-v", "quiet", "-show_entries", "format=duration",
+         "-of", "default=noprint_wrappers=1:nokey=1", path],
+        capture_output=True, text=True
+    )
+    if result.returncode == 0 and result.stdout.strip():
+        return float(result.stdout.strip())
+    return 0.0
 
 
 def create_project(topic: str) -> Path:
@@ -98,11 +111,83 @@ def create_project(topic: str) -> Path:
     return project_dir
 
 
-def _split_sentences(text: str) -> list:
-    """Split text into clean sentences."""
+def _split_phrases(text: str) -> list:
+    """Split script into 15-20 punchy visual phrases (3-7 words each)."""
     import re
-    raw = re.split(r'(?<=[.!?])\s+', text.strip())
-    return [s.strip() for s in raw if s.strip() and len(s.strip()) > 3]
+    # Normalize em-dashes and split sentences first
+    cleaned = re.sub(r'\s*[—–]\s*', ' — ', text.strip())
+    sentences = re.split(r'(?<=[.!?])\s+', cleaned)
+    phrases = []
+    for sent in sentences:
+        sent = sent.strip()
+        if not sent:
+            continue
+        # Split on em-dashes, semicolons, colons, or commas followed by space
+        parts = re.split(r'\s+—\s+|;\s+|:\s+|,\s+(?=\S)', sent)
+        for part in parts:
+            part = part.strip().strip('—').strip()
+            if not part:
+                continue
+            words = part.split()
+            if len(words) <= 7:
+                phrases.append(part)
+            else:
+                # Chunk long clauses into ~5-word beats
+                mid = (len(words) + 1) // 2
+                if len(words) > 12:
+                    step = 5
+                    for idx in range(0, len(words), step):
+                        phrases.append(" ".join(words[idx:idx + step]))
+                else:
+                    phrases.append(" ".join(words[:mid]))
+                    phrases.append(" ".join(words[mid:]))
+    return [p for p in phrases if len(p.strip()) > 1]
+
+
+def _align_phrases_to_timestamps(phrases: list, ts_words: list, total_dur: float) -> list:
+    """Align each phrase to exact Whisper word timestamps so audio & video never drift."""
+    if not phrases:
+        return []
+
+    if ts_words and len(ts_words) >= len(phrases):
+        total_phrase_words = sum(max(1, len(p.split())) for p in phrases)
+        aligned = []
+        w_idx = 0
+        n_ts = len(ts_words)
+
+        for i, phrase in enumerate(phrases):
+            p_word_count = max(1, len(phrase.split()))
+            if i == len(phrases) - 1:
+                end_idx = n_ts - 1
+            else:
+                # Proportional consume clamped to leave at least 1 word per remaining phrase
+                remaining_phrases = len(phrases) - i - 1
+                est_take = max(1, round((p_word_count / max(1, total_phrase_words)) * n_ts))
+                end_idx = min(n_ts - 1 - remaining_phrases, w_idx + est_take - 1)
+                end_idx = max(w_idx, end_idx)
+
+            start_t = 0.0 if i == 0 else round(aligned[-1]["end"], 3)
+            raw_end = float(ts_words[end_idx]["end"])
+            # Ensure minimum readable beat duration (1.1s) without exceeding total_dur
+            end_t = round(max(start_t + 1.0, min(total_dur, raw_end)), 3)
+            if i == len(phrases) - 1:
+                end_t = round(max(start_t + 1.0, total_dur), 3)
+
+            aligned.append({"text": phrase, "start": start_t, "end": end_t})
+            w_idx = min(n_ts - 1, end_idx + 1)
+        return aligned
+
+    # Fallback: proportional to word count across total_dur
+    counts = [max(1, len(p.split())) for p in phrases]
+    total_w = sum(counts)
+    aligned = []
+    cursor = 0.0
+    for i, (phrase, cnt) in enumerate(zip(phrases, counts)):
+        dur = total_dur * (cnt / total_w)
+        end_t = round(total_dur if i == len(phrases) - 1 else cursor + dur, 3)
+        aligned.append({"text": phrase, "start": round(cursor, 3), "end": end_t})
+        cursor = end_t
+    return aligned
 
 
 def _pick_accent(sentence: str) -> str:
@@ -119,139 +204,155 @@ def _pick_accent(sentence: str) -> str:
     return words[0] if words else ""
 
 
-def generate_reel_data(topic: str, duration: int, style: str, script: str = None) -> dict:
-    """Build REEL_DATA scenes directly from the user's script text."""
+def generate_reel_data(topic: str, duration: float, style: str, script: str = None, ts_data: dict = None) -> dict:
+    """Build dense (15-20 beat) REEL_DATA scenes synced to Whisper word timestamps."""
+    import re
     endcard_start = round(duration - 3.5, 1)
     t = topic.split("—")[0].strip() if "—" in topic else topic[:30]
-    tshort = topic[:20].upper()
+    tshort = topic[:22].upper()
 
     if not script or script.startswith("This is a placeholder"):
         return _generate_fallback_reel_data(t, tshort, duration, endcard_start, style)
 
-    sentences = _split_sentences(script)
-    if len(sentences) < 3:
+    phrases = _split_phrases(script)
+    if len(phrases) < 3:
         return _generate_fallback_reel_data(t, tshort, duration, endcard_start, style)
 
-    # Reserve first sentence for hook, last for kinetic closing
-    hook_text = sentences[0]
-    closing_words = sentences[-1].split()
-    body_sentences = sentences[1:-1] if len(sentences) > 2 else sentences[1:]
+    ts_words = (ts_data or {}).get("words", [])
+    beats = _align_phrases_to_timestamps(phrases, ts_words, endcard_start)
 
-    # Distribute body sentences across scene slots
-    body_dur = endcard_start - 2.0
-    scene_types = []
+    scenes = []
+    icons = ["⚡", "🧠", "🚀", "🎯", "🛠️", "📈", "✨", "💡"]
+    accent_colors = ["#E84C42", "#2563EB", "#2EA067", "#E66A2C"] if style == "light" else ["#FACC15", "#60A5FA", "#34D399", "#F87171"]
 
-    # Decide how many scenes based on sentence count — aim for ~2.5s per scene
-    if len(body_sentences) <= 3:
-        scene_types = ["card"]
-    elif len(body_sentences) <= 5:
-        scene_types = ["card", "workflow"]
-    elif len(body_sentences) <= 7:
-        scene_types = ["card", "workflow", "checklist"]
-    elif len(body_sentences) <= 9:
-        scene_types = ["card", "workflow", "checklist", "stats"]
-    elif len(body_sentences) <= 12:
-        scene_types = ["card", "workflow", "checklist", "pillars", "stats"]
-    else:
-        scene_types = ["card", "workflow", "checklist", "card", "pillars", "stats"]
+    for bi, beat in enumerate(beats):
+        text = beat["text"]
+        s_start = beat["start"]
+        s_end = beat["end"]
+        low = text.lower()
+        accent = _pick_accent(text)
 
-    # Build scenes from body sentences — distribute evenly, max 3-4 items per scene
-    chunk_size = max(2, min(4, len(body_sentences) // len(scene_types)))
-    chunks = []
-    idx = 0
-    for ci in range(len(scene_types)):
-        end_idx = idx + chunk_size if ci < len(scene_types) - 1 else len(body_sentences)
-        end_idx = min(end_idx, idx + 4)
-        chunks.append(body_sentences[idx:end_idx])
-        idx = end_idx
-        if idx >= len(body_sentences):
-            break
-    scene_types = scene_types[:len(chunks)]
-
-    beat = body_dur / (len(scene_types) + 1)  # +1 for kinetic at end
-    scenes = [
-        {
-            "type": "hook",
-            "start": 0, "end": 2.0,
-            "text": hook_text[:40] if len(hook_text) > 40 else hook_text,
-            "emphasis": hook_text[:20] if style == "light" and len(hook_text) > 40 else ("" if style == "dark" else ""),
-            "emphasisAfter": "",
-            "highlight": hook_text[:25] if style == "dark" else None,
-        }
-    ]
-
-    for si, (stype, chunk) in enumerate(zip(scene_types, chunks)):
-        s_start = round(2.0 + si * beat, 1)
-        s_end = round(2.0 + (si + 1) * beat, 1)
-
-        if stype == "card":
+        # Beat 0: Branded Intro + Hook
+        if bi == 0:
+            words = text.split()
+            if len(words) > 4:
+                split_idx = max(1, len(words) // 2)
+                lead = " ".join(words[:split_idx])
+                rest = " ".join(words[split_idx:])
+            else:
+                lead = tshort
+                rest = text
             scenes.append({
-                "type": "card",
+                "type": "hook",
                 "start": s_start, "end": s_end,
-                "title": _pick_accent(chunk[0]).title() if chunk else "Key Points",
-                "items": [
-                    {"num": f"{j+1:02d}", "text": sent, "accent": _pick_accent(sent)}
-                    for j, sent in enumerate(chunk[:5])
-                ],
+                "badge": "@zerolatency.ai",
+                "text": rest if style == "light" else lead,
+                "emphasis": lead if style == "light" else "",
+                "emphasisAfter": "",
+                "highlight": rest if style == "dark" else None,
             })
-        elif stype == "checklist":
-            scenes.append({
-                "type": "checklist",
-                "start": s_start, "end": s_end,
-                "title": "Key Takeaways",
-                "items": [{"text": sent} for sent in chunk[:5]],
-            })
-        elif stype == "stats" or stype == "meter_or_stats":
-            # Extract any numbers from sentences, or use sentence fragments as stat labels
-            items = []
-            for sent in chunk[:3]:
-                import re
-                nums = re.findall(r'[\d]+[%+xX]?|[$€£][\d,.]+', sent)
-                num = nums[0] if nums else _pick_accent(sent).upper()
-                label = _pick_accent(sent) if nums else sent[:20]
-                items.append({"number": num, "label": label})
-            if not items:
-                items = [{"number": "✓", "label": sent[:18]} for sent in chunk[:3]]
-            scenes.append({
-                "type": "stats",
-                "start": s_start, "end": s_end,
-                "items": items,
-            })
-        elif stype == "pillars":
-            icons = ["🔍", "📚", "🚀", "💡", "⚡"]
-            scenes.append({
-                "type": "pillars",
-                "start": s_start, "end": s_end,
-                "items": [
-                    {"icon": icons[j % len(icons)], "title": _pick_accent(sent).title(), "subtitle": sent[:30]}
-                    for j, sent in enumerate(chunk[:3])
-                ],
-            })
-        elif stype == "workflow":
-            scenes.append({
-                "type": "workflow",
-                "start": s_start, "end": s_end,
-                "title": "How It Works",
-                "steps": [{"text": sent[:45]} for sent in chunk[:4]],
-            })
+            continue
 
-    # Kinetic closing
-    # Split last sentence into 2-3 word-by-word segments
-    if len(closing_words) <= 4:
-        kw = [{"text": " ".join(closing_words), "accent": True}]
-    else:
-        mid = len(closing_words) // 2
-        kw = [
-            {"text": " ".join(closing_words[:mid]), "accent": False},
-            {"text": " ".join(closing_words[mid:]), "accent": True},
-        ]
+        # Final spoken beat: Kinetic closing pop
+        if bi == len(beats) - 1:
+            words = text.split()
+            if len(words) <= 3:
+                kw = [{"text": text, "accent": True}]
+            else:
+                mid = len(words) // 2
+                kw = [
+                    {"text": " ".join(words[:mid]), "accent": False},
+                    {"text": " ".join(words[mid:]), "accent": True},
+                ]
+            scenes.append({
+                "type": "kinetic",
+                "start": s_start, "end": s_end,
+                "words": kw,
+            })
+            continue
 
-    kinetic_start = round(2.0 + len(scene_types) * beat, 1)
-    scenes.append({
-        "type": "kinetic",
-        "start": kinetic_start, "end": endcard_start,
-        "words": kw,
-    })
+        # Choose rich visual type based on content + rotation
+        nums = re.findall(r'[\d]+[%+xX]?|[$€£][\d,.]+', text)
+        if any(k in low for k in ["not just", "instead", "vs", "behind", "ahead", "jargon", "real world"]):
+            scenes.append({
+                "type": "comparison",
+                "start": s_start, "end": s_end,
+                "title": accent.title() if accent else "The Shift",
+                "leftLabel": "Old Way",
+                "leftText": "Passive noise & hype",
+                "rightLabel": "Smart Way",
+                "rightText": text,
+            })
+        elif any(k in low for k in ["ai", "model", "tool", "tech", "code", "prompt", "build", "workflow"]):
+            scenes.append({
+                "type": "terminal",
+                "start": s_start, "end": s_end,
+                "title": f"{tshort.lower()}.sh",
+                "command": f"run --focus {accent.lower() or 'ai'}",
+                "output": text,
+                "status": "READY",
+            })
+        elif nums or any(k in low for k in ["save time", "smarter", "faster", "more", "week", "everyday", "ahead"]):
+            stat_val = nums[0] if nums else ("10x" if "smarter" in low or "faster" in low else ("100%" if "real" in low else "24/7"))
+            scenes.append({
+                "type": "stat_pop",
+                "start": s_start, "end": s_end,
+                "icon": icons[bi % len(icons)],
+                "number": stat_val,
+                "label": text,
+                "color": accent_colors[bi % len(accent_colors)],
+            })
+        elif any(k in low for k in ["motto", "simple", "curiosity", "replace", "upgrade", "welcome", "dedicated"]):
+            scenes.append({
+                "type": "quote",
+                "start": s_start, "end": s_end,
+                "tag": "CORE PRINCIPLE" if "motto" in low or "curiosity" in low else "KEY INSIGHT",
+                "text": text,
+                "accent": accent,
+            })
+        else:
+            # Rotate between card, checklist, pillars, and workflow
+            rot = bi % 4
+            if rot == 0:
+                scenes.append({
+                    "type": "card",
+                    "start": s_start, "end": s_end,
+                    "title": accent.title() if accent else "Key Point",
+                    "items": [{"num": f"{bi:02d}", "text": text, "accent": accent}],
+                })
+            elif rot == 1:
+                scenes.append({
+                    "type": "checklist",
+                    "start": s_start, "end": s_end,
+                    "title": "Action Step",
+                    "items": [{"text": text}],
+                })
+            elif rot == 2:
+                words = [w.strip(".,!?") for w in text.split() if len(w.strip(".,!?")) > 2][:3]
+                if len(words) >= 2:
+                    scenes.append({
+                        "type": "pillars",
+                        "start": s_start, "end": s_end,
+                        "items": [
+                            {"icon": icons[(bi + j) % len(icons)], "title": w.title(), "subtitle": "Core"}
+                            for j, w in enumerate(words[:3])
+                        ],
+                    })
+                else:
+                    scenes.append({
+                        "type": "quote",
+                        "start": s_start, "end": s_end,
+                        "tag": "HIGHLIGHT",
+                        "text": text,
+                        "accent": accent,
+                    })
+            else:
+                scenes.append({
+                    "type": "workflow",
+                    "start": s_start, "end": s_end,
+                    "title": "Execution",
+                    "steps": [{"text": text}],
+                })
 
     return {
         "fps": 30,
@@ -313,8 +414,9 @@ def _generate_fallback_reel_data(t, tshort, duration, endcard_start, style):
 
 
 def inject_reel_data(template_path: str, reel_data: dict, output_html: str):
-    """Inject REEL_DATA into an HTML template by setting window.REEL_DATA before the template script."""
+    """Inject REEL_DATA into an HTML template and sync data-duration to match."""
     template = Path(template_path).read_text()
+    duration = reel_data.get("duration", 30)
 
     data_injection = f"window.REEL_DATA = {json.dumps(reel_data, indent=2)};"
     inject_script = f"<script>\n{data_injection}\n</script>\n"
@@ -327,8 +429,17 @@ def inject_reel_data(template_path: str, reel_data: dict, output_html: str):
     else:
         template = template.replace('</head>', inject_script + '</head>')
 
+    # Sync the HTML data-duration attribute to match the actual reel duration
+    import re
+    template = re.sub(
+        r'data-duration="[^"]*"',
+        f'data-duration="{duration}"',
+        template,
+        count=1,
+    )
+
     Path(output_html).write_text(template)
-    print(f"  [inject] Wrote {output_html}")
+    print(f"  [inject] Wrote {output_html} (duration={duration}s)")
 
 
 def main():
@@ -342,6 +453,9 @@ def main():
     parser.add_argument("--voice", default="en-US-GuyNeural", help="edge-tts voice name")
     parser.add_argument("--prosody", default="energetic", help="Voice prosody preset")
     parser.add_argument("--reel-data", help="Custom REEL_DATA JSON file for visuals")
+    parser.add_argument("--bgm", help="Background music file path")
+    parser.add_argument("--no-bgm", action="store_true", help="Disable background music")
+    parser.add_argument("--strict-voice", action="store_true", help="Fail instead of falling back to Edge TTS if f5 fails")
     parser.add_argument("--skip-voice", action="store_true", help="Skip voice generation")
     parser.add_argument("--skip-render", action="store_true", help="Skip video render")
     args = parser.parse_args()
@@ -386,8 +500,10 @@ def main():
             "--prosody", args.prosody,
             "--output", voice_path,
         ]
+        if args.strict_voice:
+            voice_cmd.append("--strict-voice")
         if not run_step("Voice Generation", voice_cmd):
-            if args.voice_engine == "f5":
+            if args.voice_engine == "f5" and not args.strict_voice:
                 print(f"[INFO] f5-tts failed, falling back to Edge TTS", flush=True)
                 voice_cmd = [
                     venv_python, str(SCRIPTS_DIR / "voice_gen.py"),
@@ -412,18 +528,32 @@ def main():
             "--output", timestamps_path,
             "--model", "base",
         ]
-        run_step("Word Timestamps", ts_cmd)
+        if not run_step("Word Timestamps", ts_cmd):
+            print(f"[WARN] Whisper timestamps failed — captions will be missing", flush=True)
+
+    # Sync composition duration to actual voiceover + end-card
+    effective_duration = float(args.duration)
+    if Path(voice_path).exists():
+        voice_dur = _get_audio_duration(voice_path)
+        if voice_dur > 0:
+            effective_duration = max(effective_duration, round(voice_dur + 3.5, 1))
+            if effective_duration != float(args.duration):
+                print(f"[INFO] Adjusted duration to {effective_duration}s to fit {voice_dur:.1f}s voiceover + end-card", flush=True)
+
+    # Load Whisper timestamps early so visuals & captions align to exact spoken words
+    ts_data = None
+    if Path(timestamps_path).exists():
+        ts_data = json.loads(Path(timestamps_path).read_text())
 
     # Step 3: Build visuals
     if args.reel_data:
         reel_data = json.loads(Path(args.reel_data).read_text())
     else:
-        reel_data = generate_reel_data(topic, args.duration, args.style, script_text)
+        reel_data = generate_reel_data(topic, effective_duration, args.style, script_text, ts_data=ts_data)
 
     print(f"[STEP] Building visual composition ({len(reel_data.get('scenes', []))} scenes)", flush=True)
 
-    if Path(timestamps_path).exists():
-        ts_data = json.loads(Path(timestamps_path).read_text())
+    if ts_data:
         reel_data["captions"] = ts_data.get("caption_chunks", [])
 
     reel_data_path = str(project_dir / "reel_data.json")
@@ -442,7 +572,7 @@ def main():
             venv_python, str(SCRIPTS_DIR / "render.py"),
             "--project", str(project_dir),
             "--output", render_path,
-            "--duration", str(args.duration),
+            "--duration", str(effective_duration),
         ]
         if not run_step("HyperFrames Render", render_cmd):
             print("Render failed!", file=sys.stderr)
@@ -458,6 +588,10 @@ def main():
             "--output", final_path,
             "--bgm-volume", "0.08",
         ]
+        if args.no_bgm:
+            compose_cmd.append("--no-bgm")
+        elif args.bgm:
+            compose_cmd.extend(["--bgm", args.bgm])
         if run_step("Final Composition", compose_cmd):
             EXPORT_DIR.mkdir(parents=True, exist_ok=True)
             export_path = EXPORT_DIR / f"{project_dir.name}.mp4"

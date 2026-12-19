@@ -32,12 +32,14 @@ def get_duration(path: str) -> float:
 
 def compose(video_path: str, voice_path: str, output_path: str,
             bgm_path: str = None, bgm_volume: float = 0.08,
-            sfx_times: list = None):
+            sfx_times: list = None, no_bgm: bool = False):
     """Mix voice + BGM + optional SFX onto video."""
     video_dur = get_duration(video_path)
     voice_dur = get_duration(voice_path)
 
-    if bgm_path is None:
+    if no_bgm:
+        bgm_path = None
+    elif bgm_path is None:
         bgm_path = str(BGM_DEFAULT) if BGM_DEFAULT.exists() else None
 
     filter_parts = []
@@ -53,7 +55,7 @@ def compose(video_path: str, voice_path: str, output_path: str,
             f"[{stream_idx}:a]"
             f"volume={bgm_volume},"
             f"afade=t=in:st=0:d=1.5,"
-            f"afade=t=out:st={video_dur - 2}:d=2,"
+            f"afade=t=out:st={max(0, video_dur - 2):.3f}:d=2,"
             f"aloop=loop=-1:size=2e+09,"
             f"atrim=0:{video_dur}"
             f"[bgm]"
@@ -84,7 +86,7 @@ def compose(video_path: str, voice_path: str, output_path: str,
 
     all_mix = mix_inputs + "".join(sfx_entries)
     filter_parts.append(
-        f"{all_mix}amix=inputs={mix_count}:duration=longest:dropout_transition=2[audio]"
+        f"{all_mix}amix=inputs={mix_count}:duration=longest:dropout_transition=2:normalize=0[audio]"
     )
 
     filter_complex = ";".join(filter_parts)
@@ -97,11 +99,11 @@ def compose(video_path: str, voice_path: str, output_path: str,
         "-map", "[audio]",
         "-c:v", "copy",
         "-c:a", "aac", "-b:a", "192k", "-ar", "44100",
-        "-shortest",
+        "-t", str(video_dur),
         output_path
     ]
 
-    print(f"[compose] Mixing: video({video_dur:.1f}s) + voice({voice_dur:.1f}s) + BGM + {len(sfx_entries)} SFX")
+    print(f"[compose] Mixing: video({video_dur:.1f}s) + voice({voice_dur:.1f}s) + {'no BGM' if not bgm_path else 'BGM'} + {len(sfx_entries)} SFX")
     result = subprocess.run(cmd, capture_output=True, text=True)
 
     if result.returncode != 0:
@@ -133,9 +135,7 @@ def main():
     if args.sfx and Path(args.sfx).exists():
         sfx_times = json.loads(Path(args.sfx).read_text())
 
-    bgm = None if args.no_bgm else args.bgm
-
-    compose(args.video, args.voice, args.output, bgm, args.bgm_volume, sfx_times)
+    compose(args.video, args.voice, args.output, args.bgm, args.bgm_volume, sfx_times, no_bgm=args.no_bgm)
 
 
 if __name__ == "__main__":

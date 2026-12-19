@@ -626,13 +626,23 @@
 
     <!-- AI Generate Panel -->
     <div class="panel" id="panel-ai">
-      <div class="section-label">Topic</div>
+      <div class="section-label">Title / Topic</div>
       <div class="ai-row">
         <input type="text" id="ai-topic" placeholder="e.g. 5 Free AI Tools Nobody Talks About">
-        <button class="ai-btn" id="ai-generate-btn" onclick="generateAIScript()">Generate Script</button>
+        <button class="ai-btn" id="ai-generate-btn" onclick="generateAIScript(false)">Generate Script</button>
+        <button class="ai-btn" id="ai-generate-video-btn" style="background:linear-gradient(135deg,var(--coral),var(--amber))" onclick="generateAIScript(true)">Script + Video</button>
+      </div>
+      <div class="section-label" style="margin-top:16px">Reference Content <span style="font-weight:400;text-transform:none;letter-spacing:0">(optional — paste sample script, bullet points, or style notes)</span></div>
+      <textarea id="ai-reference" style="min-height:110px" placeholder="Paste reference content or outline how you want the video to feel..."></textarea>
+      <div id="api-key-box" style="display:none;margin-top:12px;padding:12px 14px;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);">
+        <div style="font-size:12px;color:var(--text-muted);margin-bottom:8px;">Optional: Add your <code>GOOGLE_API_KEY</code> for Gemini AI rewriting (saves to <code>.env</code>). Without it, the built-in local script builder is used.</div>
+        <div class="ai-row" style="margin-bottom:0">
+          <input type="password" id="google-api-key-input" placeholder="AIza..." style="flex:1;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text);padding:10px 12px;font-size:13px;outline:none;">
+          <button class="ai-btn" onclick="saveGoogleApiKey()">Save Key</button>
+        </div>
       </div>
       <div class="section-label" style="margin-top:20px">Generated Script</div>
-      <div class="ai-result" id="ai-result">Enter a topic above and click "Generate Script" to create a voiceover script using AI.</div>
+      <div class="ai-result" id="ai-result">Enter a title (and optional reference content) above, then click "Generate Script" or "Script + Video".</div>
       <div class="ai-notice" id="ai-notice" style="display:none"></div>
     </div>
 
@@ -681,11 +691,11 @@
         <div class="picker-box">
           <div class="picker-box-title">Voice</div>
           <div id="voice-picker">
-            <div class="voice-option" data-engine="f5" data-voice="aaryan" onclick="selectVoice(this)" style="opacity:0.5;pointer-events:none">
-              <span class="vo-name">Aaryan <span class="vo-desc">(Voice Clone — model not downloaded)</span></span>
+            <div class="voice-option selected" data-engine="f5" data-voice="aaryan" onclick="selectVoice(this)">
+              <span class="vo-name">Aaryan <span class="vo-desc">(My Voice Clone)</span></span>
               <button class="vo-play-btn" onclick="event.stopPropagation();previewVoice('f5','aaryan',this)">▶</button>
             </div>
-            <div class="voice-option selected" data-engine="edge" data-voice="en-US-GuyNeural" onclick="selectVoice(this)">
+            <div class="voice-option" data-engine="edge" data-voice="en-US-GuyNeural" onclick="selectVoice(this)">
               <span class="vo-name">Guy <span class="vo-desc">US Male, Energetic</span></span>
               <button class="vo-play-btn" onclick="event.stopPropagation();previewVoice('edge','en-US-GuyNeural',this)">▶</button>
             </div>
@@ -785,7 +795,7 @@ let currentJobId = null;
 let pollInterval = null;
 let activeTab = 'write';
 
-const SKILL_CHAIN = {
+let SKILL_CHAIN = {
   quick: ['/hyperframes', '/gsap', '/hyperframes-cli', '/captions-overlay', '/ffmpeg'],
   standard: ['/hyperframes', '/gsap', '/hyperframes-cli', '/captions-overlay', '/ffmpeg',
              '/motion-doctrine', '/cut-the-curve', '/seam-craft', '/hyperframes-registry',
@@ -802,6 +812,57 @@ const SKILL_CHAIN = {
     motion_graphics: ['/threejs-fundamentals', '/threejs-shaders', '/threejs-postprocessing', '/lottie-bodymovin']
   }
 };
+
+async function loadSkillChain() {
+  try {
+    const res = await fetch('/api/skill-chain');
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data.tiers?.quick?.skills) SKILL_CHAIN.quick = data.tiers.quick.skills;
+    if (data.tiers?.standard?.skills) SKILL_CHAIN.standard = data.tiers.standard.skills;
+    if (data.video_types) {
+      const types = {};
+      for (const [k, v] of Object.entries(data.video_types)) {
+        if (Array.isArray(v.add_skills)) types[k] = v.add_skills;
+      }
+      SKILL_CHAIN.types = types;
+    }
+    updateTierInfo();
+  } catch (e) {
+    console.warn('Using fallback skill chain:', e);
+  }
+}
+
+async function loadBGM() {
+  try {
+    const res = await fetch('/api/bgm');
+    if (!res.ok) return;
+    const tracks = await res.json();
+    const picker = document.getElementById('bgm-picker');
+    if (!picker || !Array.isArray(tracks)) return;
+
+    const optionsHtml = tracks.map(t => `
+      <div class="bgm-option${selectedBGM === t.path ? ' selected' : ''}" data-bgm="${escapeHtml(t.path)}" onclick="selectBGM(this)">
+        <span class="vo-name">${escapeHtml(t.name)}</span>
+        <button class="vo-play-btn" onclick="event.stopPropagation();previewBGM('${escapeHtml(t.url)}',this)">▶</button>
+      </div>
+    `).join('');
+
+    const noneHtml = `
+      <div class="bgm-option${selectedBGM === 'none' ? ' selected' : ''}" data-bgm="none" onclick="selectBGM(this)">
+        <span class="vo-name">No Music</span>
+      </div>
+    `;
+    picker.innerHTML = optionsHtml + noneHtml;
+
+    if (!picker.querySelector('.bgm-option.selected')) {
+      const first = picker.querySelector('.bgm-option');
+      if (first) selectBGM(first);
+    }
+  } catch (e) {
+    console.warn('Failed to load BGM tracks:', e);
+  }
+}
 
 function updateTierInfo() {
   const tier = document.getElementById('setting-tier').value;
@@ -842,7 +903,7 @@ function updateTierInfo() {
 document.getElementById('setting-video-type').addEventListener('change', updateTierInfo);
 
 // ── Voice & Music selection ──
-let selectedVoice = { engine: 'edge', voice: 'en-US-GuyNeural' };
+let selectedVoice = { engine: 'f5', voice: 'aaryan' };
 let selectedBGM = 'assets/brand/bgm/tech-beat.wav';
 
 function selectVoice(el) {
@@ -915,16 +976,24 @@ async function loadVideos() {
     empty.style.display = 'none';
 
     list.innerHTML = videos.map(v => `
-      <div class="video-card" onclick="playVideo('${v.url}', '${v.topic.replace(/'/g, "\\'")}')">
-        <button class="video-delete-btn" title="Delete video and all artifacts" onclick="event.stopPropagation();deleteVideo('${v.filename}','${v.topic.replace(/'/g, "\\'")}')">✕</button>
+      <div class="video-card" data-url="${escapeHtml(v.url)}" data-filename="${escapeHtml(v.filename)}" data-topic="${escapeHtml(v.topic)}">
+        <button class="video-delete-btn" title="Delete video and all artifacts">✕</button>
         <div class="video-card-title">${escapeHtml(v.topic)}</div>
         <div class="video-card-meta">
-          <span>${v.created}</span>
+          <span>${escapeHtml(v.created)}</span>
           <span>${v.duration ? v.duration + 's' : ''}</span>
           <span>${v.size_mb} MB</span>
         </div>
       </div>
     `).join('');
+
+    list.querySelectorAll('.video-card').forEach(card => {
+      card.addEventListener('click', () => playVideo(card.dataset.url, card.dataset.topic));
+      card.querySelector('.video-delete-btn').addEventListener('click', (e) => {
+        e.stopPropagation();
+        deleteVideo(card.dataset.filename, card.dataset.topic);
+      });
+    });
   } catch (e) {
     console.error('Failed to load videos:', e);
   }
@@ -952,28 +1021,77 @@ function closeModal(e) {
 
 async function deleteVideo(filename, topic) {
   if (!confirm(`Delete "${topic}" and all its project files?`)) return;
-  try {
-    const res = await fetch(`/api/delete/${filename}`, { method: 'POST' });
-    const data = await res.json();
-    if (data.deleted) {
-      loadVideos();
+  // Immediately remove the card from DOM
+  const cards = document.querySelectorAll('.video-card');
+  cards.forEach(card => {
+    if (card.dataset.filename === filename) {
+      card.style.transition = 'opacity 0.2s, transform 0.2s';
+      card.style.opacity = '0';
+      card.style.transform = 'translateX(-20px)';
+      setTimeout(() => card.remove(), 200);
     }
+  });
+  // Update count immediately
+  const count = document.getElementById('video-count');
+  count.textContent = Math.max(0, parseInt(count.textContent) - 1);
+
+  try {
+    await fetch(`/api/delete/${filename}`, { method: 'POST' });
+    // Reload after server confirms to get accurate state
+    setTimeout(loadVideos, 500);
   } catch (e) {
     console.error('Delete failed:', e);
+    loadVideos();
+  }
+}
+
+// ── API Key Status & Save ──
+async function checkKeyStatus() {
+  try {
+    const res = await fetch('/api/key-status');
+    const data = await res.json();
+    const box = document.getElementById('api-key-box');
+    if (box) box.style.display = data.hasKey ? 'none' : 'block';
+  } catch (e) {}
+}
+
+async function saveGoogleApiKey() {
+  const input = document.getElementById('google-api-key-input');
+  const apiKey = input.value.trim();
+  if (!apiKey) return;
+  try {
+    const res = await fetch('/api/save-key', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ apiKey })
+    });
+    const data = await res.json();
+    if (data.saved) {
+      input.value = '';
+      document.getElementById('api-key-box').style.display = 'none';
+      const notice = document.getElementById('ai-notice');
+      notice.textContent = 'GOOGLE_API_KEY saved to .env! Gemini AI script generation is now active.';
+      notice.style.display = 'block';
+    }
+  } catch (e) {
+    alert('Failed to save API key: ' + e.message);
   }
 }
 
 // ── AI Script Generation ──
-async function generateAIScript() {
+async function generateAIScript(autoGenerateVideo = false) {
   const topic = document.getElementById('ai-topic').value.trim();
-  if (!topic) return;
+  const reference = document.getElementById('ai-reference').value.trim();
+  if (!topic && !reference) return;
 
   const btn = document.getElementById('ai-generate-btn');
+  const btnVid = document.getElementById('ai-generate-video-btn');
   const result = document.getElementById('ai-result');
   const notice = document.getElementById('ai-notice');
   const duration = parseInt(document.getElementById('setting-duration').value) || 30;
 
   btn.disabled = true;
+  if (btnVid) btnVid.disabled = true;
   btn.textContent = 'Generating...';
   result.textContent = 'Thinking...';
   result.classList.remove('has-content');
@@ -983,7 +1101,7 @@ async function generateAIScript() {
     const res = await fetch('/api/ai-script', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ topic, duration })
+      body: JSON.stringify({ topic, reference, duration })
     });
     const data = await res.json();
 
@@ -991,11 +1109,18 @@ async function generateAIScript() {
       result.textContent = data.script;
       result.classList.add('has-content');
       document.getElementById('script-input').value = data.script;
-      document.getElementById('topic-input').value = topic;
+      if (topic) document.getElementById('topic-input').value = topic;
     }
-    if (data.error && data.message) {
+    if (data.message) {
       notice.textContent = data.message;
       notice.style.display = 'block';
+    }
+    if (autoGenerateVideo && data.script) {
+      btn.disabled = false;
+      if (btnVid) btnVid.disabled = false;
+      btn.textContent = 'Generate Script';
+      await generateVideo();
+      return;
     }
   } catch (e) {
     notice.textContent = 'Failed to connect to AI service: ' + e.message;
@@ -1003,6 +1128,7 @@ async function generateAIScript() {
   }
 
   btn.disabled = false;
+  if (btnVid) btnVid.disabled = false;
   btn.textContent = 'Generate Script';
 }
 
@@ -1152,6 +1278,9 @@ document.addEventListener('keydown', (e) => {
 
 // ── Init ──
 loadVideos();
+loadBGM();
+loadSkillChain();
+checkKeyStatus();
 updateTierInfo();
 setInterval(loadVideos, 30000);
 </script>

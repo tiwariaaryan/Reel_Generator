@@ -91,6 +91,13 @@ class StudioHandler(BaseHTTPRequestHandler):
         elif path == "/api/skill-chain":
             self._send_file(BASE_DIR / "skill-chain.json")
 
+        elif path == "/api/bgm":
+            self._handle_list_bgm()
+
+        elif path == "/api/key-status":
+            has_key = bool(self._get_google_api_keys())
+            self._send_json({"hasKey": has_key})
+
         elif path.startswith("/assets/"):
             filename = path[len("/assets/"):]
             self._send_file(BASE_DIR / "assets" / filename)
@@ -121,6 +128,8 @@ class StudioHandler(BaseHTTPRequestHandler):
             self._handle_generate()
         elif path == "/api/ai-script":
             self._handle_ai_script()
+        elif path == "/api/save-key":
+            self._handle_save_key()
         elif path == "/api/voice-preview":
             self._handle_voice_preview()
         elif path.startswith("/api/delete/"):
@@ -130,6 +139,20 @@ class StudioHandler(BaseHTTPRequestHandler):
             self.send_error(404)
 
     # ── API Handlers ──
+
+    def _handle_list_bgm(self):
+        bgm_dir = BASE_DIR / "assets" / "brand" / "bgm"
+        tracks = []
+        if bgm_dir.exists():
+            for f in sorted(bgm_dir.iterdir()):
+                if f.is_file() and f.suffix.lower() in {".wav", ".mp3", ".m4a"}:
+                    label = f.stem.replace("-", " ").replace("_", " ").title()
+                    tracks.append({
+                        "name": label,
+                        "path": f"assets/brand/bgm/{f.name}",
+                        "url": f"/assets/brand/bgm/{f.name}",
+                    })
+        self._send_json(tracks)
 
     def _handle_list_videos(self):
         EXPORT_DIR.mkdir(parents=True, exist_ok=True)
@@ -237,7 +260,9 @@ class StudioHandler(BaseHTTPRequestHandler):
             if script_text:
                 cmd.extend(["--script", script_text])
             if bgm == "none":
-                cmd.append("--no-bgm")  # will need pipeline support
+                cmd.append("--no-bgm")
+            elif bgm:
+                cmd.extend(["--bgm", bgm])
 
             try:
                 process = subprocess.Popen(
@@ -268,46 +293,157 @@ class StudioHandler(BaseHTTPRequestHandler):
             return
         self._send_json(job)
 
+    def _handle_save_key(self):
+        data = self._read_body()
+        api_key = data.get("apiKey", "").strip()
+        if not api_key:
+            self._send_json({"error": "API key cannot be empty"}, 400)
+            return
+
+        env_file = BASE_DIR / ".env"
+        lines = env_file.read_text().splitlines() if env_file.exists() else []
+        updated = False
+        new_lines = []
+        for line in lines:
+            if line.strip().startswith("GOOGLE_API_KEY="):
+                new_lines.append(f"GOOGLE_API_KEY={api_key}")
+                updated = True
+            else:
+                new_lines.append(line)
+        if not updated:
+            new_lines.append(f"GOOGLE_API_KEY={api_key}")
+        env_file.write_text("\n".join(new_lines) + "\n")
+        os.environ["GOOGLE_API_KEY"] = api_key
+        self._send_json({"saved": True})
+
+    def _build_local_script(self, topic: str, reference: str, duration: int) -> str:
+        """Fallback script builder when no GOOGLE_API_KEY is configured."""
+        import re
+        word_budget = max(30, int(duration * 2.4))
+        t = topic or "AI Tools That Actually Matter"
+
+        if reference:
+            # Adapt user's reference content into a punchy reel script
+            raw_sents = [s.strip() for s in re.split(r'(?<=[.!?])\s+', reference.strip()) if s.strip()]
+            hook = f"{t}." if t.lower() not in reference.lower() else raw_sents[0]
+            body = raw_sents if hook != raw_sents[0] else raw_sents[1:]
+            selected = [hook]
+            words_used = len(hook.split())
+            for s in body:
+                if words_used + len(s.split()) > word_budget - 10:
+                    break
+                selected.append(s)
+                words_used += len(s.split())
+            if len(selected) == 1 and body:
+                selected.append(body[0])
+            if not any(k in selected[-1].lower() for k in ["follow", "subscribe", "build", "try"]):
+                selected.append("Follow @zerolatency.ai and let's build smarter together.")
+            return " ".join(selected)
+
+        return (
+            f"Most people overlook {t}—here is why it matters right now. "
+            f"Instead of just hype or jargon, {t} helps you save time, work smarter, and build faster in the real world. "
+            f"Start small, test one workflow today, and see the difference immediately. "
+            f"Follow @zerolatency.ai for weekly breakdowns."
+        )
+
+    def _get_google_api_keys(self) -> list:
+        """Collect all configured GOOGLE_API_KEY / GEMINI_API_KEY values (including _1, _2, ...)."""
+        keys = []
+        seen = set()
+        for name in ["GOOGLE_API_KEY", "GEMINI_API_KEY"]:
+            val = os.environ.get(name, "").strip()
+            if val and val not in seen:
+                keys.append((name, val))
+                seen.add(val)
+        for k in sorted(os.environ.keys()):
+            if k.startswith("GOOGLE_API_KEY_") or k.startswith("GEMINI_API_KEY_"):
+                val = os.environ.get(k, "").strip()
+                if val and val not in seen:
+                    keys.append((k, val))
+                    seen.add(val)
+        return keys
+
     def _handle_ai_script(self):
         data = self._read_body()
-        topic = data.get("topic", "")
+        topic = data.get("topic", "").strip()
+        reference = data.get("reference", "").strip()
         duration = int(data.get("duration", 30))
         word_count = int(duration * 2.4)
 
-        api_key = os.environ.get("GOOGLE_API_KEY", "")
-        if not api_key:
+        api_keys = self._get_google_api_keys()
+        if not api_keys:
+            fallback_script = self._build_local_script(topic, reference, duration)
             self._send_json({
-                "error": "no_key",
-                "script": "",
-                "message": "Add GOOGLE_API_KEY to your .env file to enable AI script generation.",
+                "script": fallback_script,
+                "mode": "local",
+                "message": "Generated using built-in local builder (no GOOGLE_API_KEY set). Add your Gemini API key below for full AI rewriting.",
             })
             return
 
-        try:
-            import google.generativeai as genai
+        import urllib.request
+        import urllib.error
 
-            genai.configure(api_key=api_key)
-            model = genai.GenerativeModel("gemini-2.0-flash")
-            prompt = (
-                f"Write a voiceover script for a {duration}-second vertical video reel about: {topic}\n\n"
-                f"Requirements:\n"
-                f"- Approximately {word_count} words\n"
-                f"- Hook in the first sentence\n"
-                f"- Conversational, energetic tone\n"
-                f"- Short punchy sentences\n"
-                f"- End with a call to action\n"
-                f"- Return ONLY the spoken words, no stage directions or labels"
-            )
-            response = model.generate_content(prompt)
-            self._send_json({"script": response.text.strip()})
-        except ImportError:
-            self._send_json({
-                "error": "missing_package",
-                "script": "",
-                "message": "Run: pip install google-generativeai",
-            })
-        except Exception as e:
-            self._send_json({"error": "api_error", "script": "", "message": str(e)})
+        ref_block = (
+            f"\nReference content & desired style (use this as inspiration for tone, structure, and key points):\n\"\"\"\n{reference}\n\"\"\"\n"
+            if reference else ""
+        )
+        prompt = (
+            f"Write a voiceover script for a {duration}-second vertical video reel.\n"
+            f"Title / Topic: {topic or 'AI & Tech Breakdown'}\n"
+            f"{ref_block}\n"
+            f"Requirements:\n"
+            f"- Approximately {word_count} words\n"
+            f"- Hook in the very first sentence\n"
+            f"- Conversational, energetic, zero-fluff tone\n"
+            f"- Short punchy sentences (3-7 words per clause where natural) for dynamic visual beats\n"
+            f"- End with a clear call to action\n"
+            f"- Return ONLY the spoken words, no stage directions, hashtags, or labels"
+        )
+
+        payload = json.dumps({
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"temperature": 0.8, "maxOutputTokens": 600},
+        }).encode("utf-8")
+
+        last_err = None
+        for key_name, api_key in api_keys:
+            for model_name in ["gemini-2.0-flash", "gemini-2.5-flash"]:
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+                req = urllib.request.Request(
+                    url,
+                    data=payload,
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                try:
+                    with urllib.request.urlopen(req, timeout=30) as resp:
+                        body = json.loads(resp.read().decode("utf-8"))
+                    text = (
+                        body.get("candidates", [{}])[0]
+                        .get("content", {})
+                        .get("parts", [{}])[0]
+                        .get("text", "")
+                        .strip()
+                    )
+                    if text:
+                        self._send_json({"script": text, "mode": "gemini", "keyUsed": key_name, "model": model_name})
+                        return
+                except urllib.error.HTTPError as e:
+                    err_body = e.read().decode("utf-8", errors="ignore")[:200]
+                    last_err = f"HTTP {e.code}: {err_body}"
+                    if e.code in (400, 403, 429):
+                        break  # Try next API key on auth/quota errors
+                except Exception as e:
+                    last_err = str(e)
+                    break
+
+        fallback_script = self._build_local_script(topic, reference, duration)
+        self._send_json({
+            "script": fallback_script,
+            "mode": "local",
+            "message": f"All {len(api_keys)} Gemini API key(s) failed ({last_err}) — used built-in local builder instead.",
+        })
 
     def _handle_voice_preview(self):
         data = self._read_body()
@@ -344,14 +480,14 @@ class StudioHandler(BaseHTTPRequestHandler):
         wav_path = previews_dir / f"{engine}_{safe_name}.wav"
         try:
             script = (
-                f"import asyncio, edge_tts\n"
-                f"async def go():\n"
-                f"    c = edge_tts.Communicate('{sample_text}', '{voice}', rate='+8%', pitch='+15Hz')\n"
-                f"    await c.save('{wav_path}')\n"
-                f"asyncio.run(go())\n"
+                "import asyncio, sys, edge_tts\n"
+                "async def go():\n"
+                "    c = edge_tts.Communicate(sys.argv[1], sys.argv[2], rate='+8%', pitch='+15Hz')\n"
+                "    await c.save(sys.argv[3])\n"
+                "asyncio.run(go())\n"
             )
             result = subprocess.run(
-                [python, "-c", script],
+                [python, "-c", script, sample_text, voice, str(wav_path)],
                 capture_output=True, text=True, timeout=15, cwd=str(BASE_DIR)
             )
             if result.returncode != 0 or not wav_path.exists():

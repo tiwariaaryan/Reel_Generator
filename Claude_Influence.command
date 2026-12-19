@@ -16,12 +16,6 @@ fi
 # Activate venv
 source venv/bin/activate
 
-# Check Flask is installed
-if ! python -c "import flask" 2>/dev/null; then
-    echo "  Installing Flask..."
-    pip install flask >/dev/null 2>&1
-fi
-
 # Kill any previous instance running on port 5555
 OLD_PID=$(lsof -ti :5555 2>/dev/null)
 if [ -n "$OLD_PID" ]; then

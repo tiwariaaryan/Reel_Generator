@@ -5,13 +5,13 @@ Supports edge-tts (free Microsoft Neural) and f5-tts-mlx (local voice clone).
 
 Usage:
   python voice_gen.py --engine edge --voice en-US-GuyNeural --script "Your text here" --output voice.wav
-  python voice_gen.py --engine edge --voice en-US-GuyNeural --script-file script.txt --output voice.wav
   python voice_gen.py --engine f5 --script "Your text here" --output voice.wav
   python voice_gen.py --engine edge --voice en-US-GuyNeural --script "Your text" --prosody energetic
 """
 
 import argparse
 import asyncio
+import json
 import os
 import re
 import subprocess
@@ -38,154 +38,127 @@ PROSODY_PRESETS = {
     "hype": {"rate": "+12%", "pitch": "+20Hz"},
 }
 
-RECOMMENDED_VOICES = {
-    "guy": "en-US-GuyNeural",
-    "andrew": "en-US-AndrewMultilingualNeural",
-    "prabhat": "en-IN-PrabhatNeural",
-    "madhur": "hi-IN-MadhurNeural",
-    "ava": "en-US-AvaMultilingualNeural",
-}
+def _resolve_f5_python() -> str:
+    """Resolve Python executable for f5-tts-mlx.
+    The main venv uses Python 3.14 which is incompatible with MLX.
+    Prefer the Influence .venv-voice (Python 3.13) which works."""
+    candidates = [
+        os.environ.get("F5_PYTHON", ""),
+        str(BASE_DIR.parent / "Influence" / ".venv-voice" / "bin" / "python"),
+        str(BASE_DIR / ".venv-voice" / "bin" / "python"),
+    ]
+    for candidate in candidates:
+        if candidate and Path(candidate).exists():
+            return candidate
+    return sys.executable
 
 
-def add_ssml_prosody(text: str, prosody: str = "energetic") -> str:
-    preset = PROSODY_PRESETS.get(prosody, PROSODY_PRESETS["energetic"])
-    sentences = re.split(r'(?<=[.!?])\s+', text.strip())
-    ssml_parts = []
-
-    for i, sentence in enumerate(sentences):
-        sentence = sentence.strip()
-        if not sentence:
-            continue
-
-        words = sentence.split()
-        emphasis_words = set()
-        for j, word in enumerate(words):
-            clean = re.sub(r'[^\w]', '', word)
-            if clean.isupper() and len(clean) > 1:
-                emphasis_words.add(j)
-            elif word.startswith('*') and word.endswith('*'):
-                emphasis_words.add(j)
-
-        marked_words = []
-        for j, word in enumerate(words):
-            if j in emphasis_words:
-                clean = word.strip('*')
-                marked_words.append(f'<emphasis level="strong">{clean}</emphasis>')
-            else:
-                marked_words.append(word)
-
-        marked_sentence = ' '.join(marked_words)
-
-        if i == 0:
-            ssml_parts.append(
-                f'<prosody rate="{preset["rate"]}" pitch="+{abs(int(preset["pitch"].replace("Hz","").replace("+","")))+5}Hz">'
-                f'{marked_sentence}</prosody>'
-            )
-        elif sentence.endswith('?'):
-            ssml_parts.append(
-                f'<prosody rate="-3%" pitch="+20Hz">{marked_sentence}</prosody>'
-            )
-        elif sentence.endswith('!'):
-            ssml_parts.append(
-                f'<prosody rate="+5%" pitch="+15Hz">{marked_sentence}</prosody>'
-            )
-        else:
-            rate_var = "+3%" if i % 2 == 0 else "-2%"
-            pitch_var = f"+{5 + (i % 3) * 5}Hz"
-            ssml_parts.append(
-                f'<prosody rate="{rate_var}" pitch="{pitch_var}">{marked_sentence}</prosody>'
-            )
-
-        pause_ms = 350 if sentence.endswith('.') else 250 if sentence.endswith('!') else 400
-        ssml_parts.append(f'<break time="{pause_ms}ms"/>')
-
-    return '\n'.join(ssml_parts)
+def _get_duration(path: str) -> float:
+    result = subprocess.run(
+        ["ffprobe", "-v", "quiet", "-show_entries", "format=duration",
+         "-of", "default=noprint_wrappers=1:nokey=1", path],
+        capture_output=True, text=True
+    )
+    if result.returncode == 0 and result.stdout.strip():
+        return float(result.stdout.strip())
+    return 0.0
 
 
 async def generate_edge_tts(text: str, voice: str, output_path: str, prosody: str = "energetic"):
     import edge_tts
 
     preset = PROSODY_PRESETS.get(prosody, PROSODY_PRESETS["energetic"])
-
-    communicate = edge_tts.Communicate(
-        text,
-        voice,
-        rate=preset["rate"],
-        pitch=preset["pitch"],
-    )
+    communicate = edge_tts.Communicate(text, voice, rate=preset["rate"], pitch=preset["pitch"])
     await communicate.save(output_path)
     print(f"[edge-tts] Generated: {output_path} (voice={voice}, prosody={prosody})")
 
 
 def generate_f5_tts(text: str, output_path: str, ref_audio: str = None, cfg_strength: float = 2.0):
+    """Generate voice using f5-tts-mlx — full script in one call."""
     if ref_audio is None:
         ref_audio = str(VOICE_HYPE_REF)
 
-    sentences = re.split(r'(?<=[.!?])\s+', text.strip())
-    temp_parts = []
+    f5_python = _resolve_f5_python()
 
-    with tempfile.TemporaryDirectory() as tmpdir:
-        for i, sentence in enumerate(sentences):
-            sentence = sentence.strip()
-            if not sentence:
-                continue
-            part_path = os.path.join(tmpdir, f"part_{i:03d}.wav")
+    # Write script to a temp file to avoid shell escaping issues
+    with tempfile.NamedTemporaryFile(mode='w', suffix='.txt', delete=False) as sf:
+        sf.write(text)
+        script_file = sf.name
 
-            cmd = [
-                sys.executable, "-c",
-                f"""
-import sys
-sys.path.insert(0, '.')
+    with tempfile.NamedTemporaryFile(mode='w', suffix='.py', delete=False) as pf:
+        pf.write(f"""
+import json
+
+# Read script from file to avoid escaping issues
+with open({json.dumps(script_file)}) as f:
+    script_text = f.read().strip()
+
+# Fix f5-tts-mlx 0.2.6 + mlx 0.33.0 incompatibility where cfm.py passes 0-D mx.array inside shape tuple
+import mlx.core as mx
+_orig_normal = mx.random.normal
+def _safe_normal(*args, **kwargs):
+    if args and isinstance(args[0], (tuple, list)):
+        s = tuple(int(x.item()) if hasattr(x, "item") else int(x) for x in args[0])
+        args = (s,) + args[1:]
+    elif isinstance(kwargs.get("shape"), (tuple, list)):
+        kwargs["shape"] = tuple(int(x.item()) if hasattr(x, "item") else int(x) for x in kwargs["shape"])
+    return _orig_normal(*args, **kwargs)
+mx.random.normal = _safe_normal
+
 from f5_tts_mlx.generate import generate
 
 generate(
-    generation_text='''{sentence}''',
-    ref_audio_path='{ref_audio}',
-    ref_audio_text='''{VOICE_REF_TRANSCRIPT}''',
+    generation_text=script_text,
+    ref_audio_path={json.dumps(ref_audio)},
+    ref_audio_text={json.dumps(VOICE_REF_TRANSCRIPT)},
     cfg_strength={cfg_strength},
-    output_path='{part_path}',
+    steps=20,
+    output_path={json.dumps(output_path)},
     sway_sampling_coef=-1.0,
 )
-"""
-            ]
+print("F5_DONE")
+""")
+        py_file = pf.name
 
-            try:
-                subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=120)
-                if os.path.exists(part_path):
-                    temp_parts.append(part_path)
-                    print(f"  [f5-tts] Part {i+1}/{len(sentences)}: {sentence[:50]}...")
-            except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
-                print(f"  [f5-tts] Warning: Failed on part {i+1}: {e}", file=sys.stderr)
-                continue
+    try:
+        print(f"[f5-tts] Generating full script ({len(text.split())} words, timeout=900s)...", flush=True)
+        process = subprocess.Popen(
+            [f5_python, "-u", py_file],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+            cwd=str(BASE_DIR),
+        )
+        output_lines = []
+        for line in process.stdout:
+            line = line.rstrip()
+            if line:
+                print(f"  [f5-tts] {line}", flush=True)
+                output_lines.append(line)
+        process.wait(timeout=900)
 
-        if not temp_parts:
-            print("[f5-tts] Error: No audio parts generated", file=sys.stderr)
-            sys.exit(1)
-
-        silence_path = os.path.join(tmpdir, "silence.wav")
-        subprocess.run([
-            "ffmpeg", "-y", "-f", "lavfi", "-i",
-            "anullsrc=r=24000:cl=mono", "-t", "0.3",
-            "-c:a", "pcm_s16le", silence_path
-        ], capture_output=True)
-
-        concat_list = os.path.join(tmpdir, "concat.txt")
-        with open(concat_list, 'w') as f:
-            for j, part in enumerate(temp_parts):
-                f.write(f"file '{part}'\n")
-                if j < len(temp_parts) - 1:
-                    f.write(f"file '{silence_path}'\n")
-
-        subprocess.run([
-            "ffmpeg", "-y", "-f", "concat", "-safe", "0",
-            "-i", concat_list, "-c:a", "pcm_s16le", output_path
-        ], capture_output=True, check=True)
-
-    print(f"[f5-tts] Generated: {output_path} ({len(temp_parts)} sentences)")
+        if "F5_DONE" in "\n".join(output_lines) and os.path.exists(output_path):
+            dur = _get_duration(output_path)
+            print(f"[f5-tts] Generated: {output_path} ({dur:.1f}s)", flush=True)
+            return True
+        else:
+            tail = "\n".join(output_lines[-10:])
+            print(f"[f5-tts] Generation failed:\n{tail}", file=sys.stderr, flush=True)
+            return False
+    except subprocess.TimeoutExpired:
+        process.kill()
+        print("[f5-tts] Timed out after 900s", file=sys.stderr, flush=True)
+        return False
+    except Exception as e:
+        print(f"[f5-tts] Error: {e}", file=sys.stderr, flush=True)
+        return False
+    finally:
+        Path(script_file).unlink(missing_ok=True)
+        Path(py_file).unlink(missing_ok=True)
 
 
 def post_process_voice(input_path: str, output_path: str):
-    """Apply compression, EQ, and loudness normalization."""
     cmd = [
         "ffmpeg", "-y", "-i", input_path,
         "-af", ",".join([
@@ -214,6 +187,8 @@ def main():
     parser.add_argument("--ref-audio", help="Reference audio for f5-tts (default: voice-hype.wav)")
     parser.add_argument("--cfg-strength", type=float, default=2.0, help="f5-tts cfg_strength")
     parser.add_argument("--no-post-process", action="store_true", help="Skip post-processing")
+    parser.add_argument("--strict-voice", action="store_true", help="Fail instead of falling back to Edge TTS if f5 fails")
+    parser.add_argument("--target-duration", type=float, default=0, help="Expected duration for validation")
     args = parser.parse_args()
 
     text = args.script
@@ -226,24 +201,42 @@ def main():
     output = Path(args.output)
     raw_output = output.with_suffix('.raw.wav') if not args.no_post_process else output
 
-    if args.engine == "edge":
-        asyncio.run(generate_edge_tts(text, args.voice, str(raw_output), args.prosody))
-    else:
+    success = False
+
+    if args.engine == "f5":
         ref = args.ref_audio or str(VOICE_HYPE_REF)
-        generate_f5_tts(text, str(raw_output), ref, args.cfg_strength)
+        success = generate_f5_tts(text, str(raw_output), ref, args.cfg_strength)
+
+        # Duration check — if audio is too short, it's broken
+        if success:
+            dur = _get_duration(str(raw_output))
+            word_count = len(text.split())
+            min_expected = word_count / 4.0  # ~4 words/sec is very fast speech
+            if dur < min_expected:
+                print(f"[f5-tts] Audio too short ({dur:.1f}s for {word_count} words, expected ≥{min_expected:.0f}s)", flush=True)
+                success = False
+
+        if not success:
+            raw_output.unlink(missing_ok=True)
+            if args.strict_voice:
+                print(
+                    "[f5-tts] Strict voice mode enabled — aborting instead of falling back to AI voice. "
+                    "Ensure f5-tts-mlx works in your Python environment (Python 3.13 + MLX Metal).",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                sys.exit(1)
+            print(f"[f5-tts] Falling back to Edge TTS (en-US-GuyNeural)", flush=True)
+            asyncio.run(generate_edge_tts(text, "en-US-GuyNeural", str(raw_output), args.prosody))
+    else:
+        asyncio.run(generate_edge_tts(text, args.voice, str(raw_output), args.prosody))
 
     if not args.no_post_process:
         post_process_voice(str(raw_output), str(output))
         raw_output.unlink(missing_ok=True)
 
-    duration_cmd = subprocess.run(
-        ["ffprobe", "-v", "quiet", "-show_entries", "format=duration",
-         "-of", "default=noprint_wrappers=1:nokey=1", str(output)],
-        capture_output=True, text=True
-    )
-    if duration_cmd.returncode == 0:
-        dur = float(duration_cmd.stdout.strip())
-        print(f"[done] Duration: {dur:.1f}s | File: {output}")
+    dur = _get_duration(str(output))
+    print(f"[done] Duration: {dur:.1f}s | File: {output}")
 
 
 if __name__ == "__main__":
