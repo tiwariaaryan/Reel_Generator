@@ -2,7 +2,13 @@ node_modules/
 venv/
 skills/
 export/
+projects/
+previews/
 .DS_Store
 __pycache__/
 *.pyc
 .env
+*.mp4
+*.wav
+*.mp3
+*.m4a
