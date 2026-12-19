@@ -1,0 +1,23 @@
+{
+  "name": "claude-influence",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Free AI video generation pipeline for @zerolatency.ai reels — powered by HyperFrames + GSAP",
+  "scripts": {
+    "setup": "bash setup.sh",
+    "voice": "python scripts/voice_gen.py",
+    "timestamps": "python scripts/timestamps.py",
+    "render": "python scripts/render.py",
+    "compose": "python scripts/compose.py",
+    "pipeline": "python scripts/pipeline.py",
+    "dev": "npx hyperframes preview",
+    "check": "npx hyperframes check",
+    "snapshot": "npx hyperframes snapshot",
+    "share": "npx hyperframes share"
+  },
+  "dependencies": {
+    "hyperframes": "^0.10.49",
+    "puppeteer": "^26.3.0"
+  }
+}

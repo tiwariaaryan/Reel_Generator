@@ -1,0 +1,1159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Claude Influence Studio</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0B0D11;
+    --surface: #141720;
+    --surface-hover: #1a1f2e;
+    --border: rgba(255,255,255,0.07);
+    --border-active: rgba(255,255,255,0.15);
+    --text: #F0F0F0;
+    --text-muted: #6B7280;
+    --text-dim: #4B5563;
+    --coral: #E84C42;
+    --coral-dim: rgba(232,76,66,0.15);
+    --amber: #E66A2C;
+    --amber-dim: rgba(230,106,44,0.12);
+    --blue: #2563EB;
+    --emerald: #2EA067;
+    --emerald-dim: rgba(46,160,103,0.15);
+    --radius: 12px;
+    --radius-sm: 8px;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    font-family: 'Inter', -apple-system, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    height: 100vh;
+    overflow: hidden;
+  }
+
+  /* ── Layout ── */
+  .app {
+    display: grid;
+    grid-template-columns: 320px 1fr;
+    grid-template-rows: 64px 1fr;
+    height: 100vh;
+  }
+
+  /* ── Header ── */
+  .header {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 24px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .header-brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-weight: 800;
+    font-size: 18px;
+    letter-spacing: -0.5px;
+  }
+  .header-logo {
+    width: 32px; height: 32px;
+    background: linear-gradient(135deg, var(--coral), var(--amber));
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 16px;
+  }
+  .header-badge {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-muted);
+    background: var(--bg);
+    padding: 3px 8px;
+    border-radius: 4px;
+    letter-spacing: 0.5px;
+  }
+  .header-handle {
+    font-size: 13px;
+    color: var(--text-muted);
+    font-weight: 500;
+  }
+
+  /* ── Sidebar ── */
+  .sidebar {
+    border-right: 1px solid var(--border);
+    background: var(--surface);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .sidebar-header {
+    padding: 20px;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 1.5px;
+    color: var(--text-muted);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .sidebar-count {
+    background: var(--bg);
+    padding: 2px 8px;
+    border-radius: 10px;
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .sidebar-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 8px;
+  }
+  .sidebar-list::-webkit-scrollbar { width: 4px; }
+  .sidebar-list::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+  .video-card {
+    padding: 14px;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    transition: background 0.15s;
+    margin-bottom: 4px;
+    border: 1px solid transparent;
+    position: relative;
+  }
+  .video-card:hover { background: var(--surface-hover); border-color: var(--border); }
+  .video-card.active { background: var(--coral-dim); border-color: var(--coral); }
+  .video-card-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text);
+    margin-bottom: 6px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding-right: 28px;
+  }
+  .video-card-meta {
+    display: flex;
+    gap: 12px;
+    font-size: 11px;
+    color: var(--text-dim);
+  }
+  .video-delete-btn {
+    position: absolute;
+    top: 10px; right: 10px;
+    width: 24px; height: 24px;
+    border-radius: 6px;
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--text-dim);
+    font-size: 13px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0;
+    transition: all 0.15s;
+  }
+  .video-card:hover .video-delete-btn { opacity: 1; }
+  .video-delete-btn:hover {
+    background: var(--coral-dim);
+    border-color: var(--coral);
+    color: var(--coral);
+  }
+
+  .sidebar-empty {
+    padding: 40px 20px;
+    text-align: center;
+    color: var(--text-dim);
+    font-size: 13px;
+    line-height: 1.6;
+  }
+
+  /* ── Main ── */
+  .main {
+    overflow-y: auto;
+    padding: 32px 40px;
+  }
+  .main::-webkit-scrollbar { width: 6px; }
+  .main::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+
+  /* ── Tabs ── */
+  .tabs {
+    display: flex;
+    gap: 4px;
+    background: var(--bg);
+    padding: 4px;
+    border-radius: var(--radius);
+    margin-bottom: 24px;
+    width: fit-content;
+  }
+  .tab {
+    padding: 10px 20px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-muted);
+    cursor: pointer;
+    border-radius: var(--radius-sm);
+    border: none;
+    background: none;
+    transition: all 0.15s;
+  }
+  .tab:hover { color: var(--text); }
+  .tab.active { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,0.3); }
+
+  /* ── Panels ── */
+  .panel { display: none; }
+  .panel.active { display: block; }
+
+  .section-label {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 1.5px;
+    color: var(--text-muted);
+    margin-bottom: 12px;
+  }
+
+  textarea, input[type="text"] {
+    width: 100%;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    color: var(--text);
+    font-family: 'Inter', sans-serif;
+    font-size: 14px;
+    padding: 16px;
+    resize: vertical;
+    outline: none;
+    transition: border-color 0.15s;
+  }
+  textarea:focus, input[type="text"]:focus { border-color: var(--coral); }
+  textarea { min-height: 160px; line-height: 1.6; }
+
+  /* ── AI Generate Panel ── */
+  .ai-row {
+    display: flex;
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+  .ai-row input { flex: 1; }
+  .ai-btn {
+    padding: 0 24px;
+    background: linear-gradient(135deg, #6366F1, #8B5CF6);
+    color: white;
+    font-weight: 600;
+    font-size: 13px;
+    border: none;
+    border-radius: var(--radius);
+    cursor: pointer;
+    white-space: nowrap;
+    transition: opacity 0.15s;
+  }
+  .ai-btn:hover { opacity: 0.9; }
+  .ai-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  .ai-result {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+    font-size: 14px;
+    line-height: 1.6;
+    color: var(--text-muted);
+    min-height: 120px;
+    margin-top: 12px;
+    white-space: pre-wrap;
+  }
+  .ai-result.has-content { color: var(--text); }
+
+  .ai-notice {
+    background: var(--amber-dim);
+    border: 1px solid rgba(230,106,44,0.3);
+    border-radius: var(--radius-sm);
+    padding: 12px 16px;
+    font-size: 12px;
+    color: var(--amber);
+    margin-top: 12px;
+  }
+
+  /* ── Settings ── */
+  .settings-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 16px;
+    margin: 24px 0;
+    padding: 20px;
+    background: var(--bg);
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+  }
+  .setting-group label {
+    display: block;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    color: var(--text-muted);
+    margin-bottom: 8px;
+  }
+  .setting-group select, .setting-group input[type="number"] {
+    width: 100%;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--text);
+    font-family: 'Inter', sans-serif;
+    font-size: 13px;
+    font-weight: 500;
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    outline: none;
+    cursor: pointer;
+    -webkit-appearance: none;
+  }
+  .setting-group select { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%236B7280' d='M6 8L1 3h10z'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 12px center; padding-right: 32px; }
+
+  /* ── Generate Button ── */
+  .generate-btn {
+    width: 100%;
+    padding: 18px;
+    background: linear-gradient(135deg, var(--coral), var(--amber));
+    color: white;
+    font-family: 'Inter', sans-serif;
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    border: none;
+    border-radius: var(--radius);
+    cursor: pointer;
+    transition: all 0.2s;
+    margin-top: 8px;
+  }
+  .generate-btn:hover { transform: translateY(-1px); box-shadow: 0 8px 24px rgba(232,76,66,0.3); }
+  .generate-btn:active { transform: translateY(0); }
+  .generate-btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none; box-shadow: none; }
+
+  /* ── Progress ── */
+  .progress-section {
+    margin-top: 28px;
+    display: none;
+  }
+  .progress-section.active { display: block; }
+
+  .progress-bar-wrap {
+    width: 100%;
+    height: 6px;
+    background: var(--bg);
+    border-radius: 3px;
+    overflow: hidden;
+    margin: 12px 0 16px;
+  }
+  .progress-bar {
+    height: 100%;
+    background: linear-gradient(90deg, var(--coral), var(--amber));
+    border-radius: 3px;
+    transition: width 0.3s;
+    width: 0%;
+  }
+
+  .progress-status {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 13px;
+    font-weight: 600;
+    margin-bottom: 4px;
+  }
+  .status-dot {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: var(--emerald);
+    animation: pulse 1.5s infinite;
+  }
+  .status-dot.failed { background: var(--coral); animation: none; }
+  .status-dot.done { background: var(--emerald); animation: none; }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.4; }
+  }
+
+  .log-box {
+    background: #0a0c10;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+    font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
+    font-size: 12px;
+    line-height: 1.7;
+    color: var(--text-muted);
+    max-height: 240px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+  .log-box::-webkit-scrollbar { width: 4px; }
+  .log-box::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+  .log-line-step { color: var(--coral); font-weight: 600; }
+  .log-line-done { color: var(--emerald); font-weight: 600; }
+  .log-line-info { color: var(--blue); }
+
+  /* ── Step tracker ── */
+  .step-tracker {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 16px;
+  }
+  .step-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-dim);
+    padding: 6px 0;
+  }
+  .step-row.active { color: var(--text); font-weight: 600; }
+  .step-row.done { color: var(--emerald); }
+  .step-row.failed { color: var(--coral); }
+  .step-icon {
+    width: 20px; height: 20px;
+    border-radius: 50%;
+    border: 2px solid var(--border);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 10px;
+    flex-shrink: 0;
+  }
+  .step-row.active .step-icon {
+    border-color: var(--coral);
+    background: var(--coral-dim);
+    animation: pulse 1.5s infinite;
+  }
+  .step-row.done .step-icon {
+    border-color: var(--emerald);
+    background: var(--emerald-dim);
+    color: var(--emerald);
+  }
+  .step-row.failed .step-icon {
+    border-color: var(--coral);
+    background: var(--coral-dim);
+    color: var(--coral);
+  }
+
+  /* ── Video Player Modal ── */
+  .modal-overlay {
+    position: fixed;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    background: rgba(0,0,0,0.85);
+    z-index: 100;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    backdrop-filter: blur(8px);
+  }
+  .modal-overlay.active { display: flex; }
+  .modal-content {
+    background: var(--surface);
+    border-radius: 16px;
+    overflow: hidden;
+    max-width: 420px;
+    width: 90%;
+    box-shadow: 0 24px 80px rgba(0,0,0,0.5);
+  }
+  .modal-video {
+    width: 100%;
+    aspect-ratio: 9/16;
+    max-height: 70vh;
+    background: #000;
+    display: block;
+  }
+  .modal-info {
+    padding: 16px 20px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .modal-title { font-size: 14px; font-weight: 600; }
+  .modal-close {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    color: var(--text-muted);
+    padding: 6px 14px;
+    border-radius: var(--radius-sm);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .modal-close:hover { color: var(--text); border-color: var(--border-active); }
+
+  /* ── Success banner ── */
+  .success-banner {
+    background: var(--emerald-dim);
+    border: 1px solid rgba(46,160,103,0.3);
+    border-radius: var(--radius);
+    padding: 16px 20px;
+    margin-top: 16px;
+    display: none;
+    align-items: center;
+    gap: 12px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--emerald);
+  }
+  .success-banner.active { display: flex; }
+
+  /* ── Voice & Music picker ── */
+  .picker-section { margin-top: 20px; }
+  .picker-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+    margin-top: 12px;
+  }
+  .picker-box {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+  }
+  .picker-box-title {
+    font-size: 11px; font-weight: 700; text-transform: uppercase;
+    letter-spacing: 1px; color: var(--text-muted); margin-bottom: 10px;
+  }
+  .voice-option {
+    display: flex; align-items: center; gap: 10px;
+    padding: 8px 10px; border-radius: var(--radius-sm);
+    cursor: pointer; transition: background 0.15s;
+    border: 1px solid transparent; margin-bottom: 4px;
+  }
+  .voice-option:hover { background: var(--surface-hover); }
+  .voice-option.selected { border-color: var(--coral); background: var(--coral-dim); }
+  .voice-option .vo-name {
+    flex: 1; font-size: 13px; font-weight: 600; color: var(--text);
+  }
+  .voice-option .vo-desc {
+    font-size: 11px; color: var(--text-dim); font-weight: 400;
+  }
+  .vo-play-btn {
+    width: 28px; height: 28px; border-radius: 50%;
+    background: var(--surface); border: 1px solid var(--border);
+    color: var(--text-muted); font-size: 11px;
+    cursor: pointer; display: flex; align-items: center; justify-content: center;
+    flex-shrink: 0; transition: all 0.15s;
+  }
+  .vo-play-btn:hover { border-color: var(--coral); color: var(--coral); }
+  .vo-play-btn.loading { opacity: 0.5; cursor: wait; }
+  .bgm-option {
+    display: flex; align-items: center; gap: 10px;
+    padding: 8px 10px; border-radius: var(--radius-sm);
+    cursor: pointer; border: 1px solid transparent; margin-bottom: 4px;
+  }
+  .bgm-option:hover { background: var(--surface-hover); }
+  .bgm-option.selected { border-color: var(--blue); background: rgba(37,99,235,0.1); }
+  .bgm-option .vo-name { flex: 1; font-size: 13px; font-weight: 600; color: var(--text); }
+
+  /* ── Skill tags ── */
+  .skill-tag {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 6px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    color: var(--text-muted);
+  }
+  .skill-tag.core { border-color: var(--coral); color: var(--coral); background: var(--coral-dim); }
+  .skill-tag.quality { border-color: var(--blue); color: #60a5fa; background: rgba(37,99,235,0.1); }
+  .skill-tag.type { border-color: var(--emerald); color: var(--emerald); background: var(--emerald-dim); }
+
+  /* ── Responsive ── */
+  @media (max-width: 768px) {
+    .app { grid-template-columns: 1fr; }
+    .sidebar { display: none; }
+    .settings-grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<div class="app">
+  <!-- Header -->
+  <header class="header">
+    <div class="header-brand">
+      <div class="header-logo">CI</div>
+      Claude Influence Studio
+      <span class="header-badge">v2.0</span>
+    </div>
+    <div class="header-handle">@zerolatency.ai</div>
+  </header>
+
+  <!-- Sidebar -->
+  <aside class="sidebar">
+    <div class="sidebar-header">
+      History
+      <span class="sidebar-count" id="video-count">0</span>
+    </div>
+    <div class="sidebar-list" id="video-list">
+      <div class="sidebar-empty" id="sidebar-empty">No videos yet. Generate your first reel!</div>
+    </div>
+  </aside>
+
+  <!-- Main Content -->
+  <main class="main">
+    <!-- Tabs -->
+    <div class="tabs">
+      <button class="tab active" data-tab="write" onclick="switchTab('write')">Write Script</button>
+      <button class="tab" data-tab="ai" onclick="switchTab('ai')">AI Generate</button>
+    </div>
+
+    <!-- Write Script Panel -->
+    <div class="panel active" id="panel-write">
+      <div class="section-label">Voiceover Script</div>
+      <textarea id="script-input" placeholder="Write your voiceover script here... &#10;&#10;Tip: Aim for ~72 words for a 30-second reel (about 2.4 words per second).&#10;Start with a hook, end with a call to action."></textarea>
+    </div>
+
+    <!-- AI Generate Panel -->
+    <div class="panel" id="panel-ai">
+      <div class="section-label">Topic</div>
+      <div class="ai-row">
+        <input type="text" id="ai-topic" placeholder="e.g. 5 Free AI Tools Nobody Talks About">
+        <button class="ai-btn" id="ai-generate-btn" onclick="generateAIScript()">Generate Script</button>
+      </div>
+      <div class="section-label" style="margin-top:20px">Generated Script</div>
+      <div class="ai-result" id="ai-result">Enter a topic above and click "Generate Script" to create a voiceover script using AI.</div>
+      <div class="ai-notice" id="ai-notice" style="display:none"></div>
+    </div>
+
+    <!-- Topic (always visible) -->
+    <div style="margin-top: 20px">
+      <div class="section-label">Reel Topic / Title</div>
+      <input type="text" id="topic-input" placeholder="e.g. 5 Free AI Tools Nobody Talks About">
+    </div>
+
+    <!-- Quality & Type -->
+    <div style="margin-top: 20px">
+      <div class="section-label">Skill Profile</div>
+      <div class="settings-grid" style="grid-template-columns: 1fr 1fr; margin-top: 0; margin-bottom: 0;">
+        <div class="setting-group">
+          <label>Quality Tier</label>
+          <select id="setting-tier" onchange="updateTierInfo()">
+            <option value="quick">Quick Draft (5 skills, ~2 min)</option>
+            <option value="standard" selected>Standard (12 skills, ~5 min)</option>
+            <option value="premium">Premium (12+ skills, ~10 min)</option>
+          </select>
+        </div>
+        <div class="setting-group">
+          <label>Video Type <span style="font-weight:400;text-transform:none;letter-spacing:0">(Premium only)</span></label>
+          <select id="setting-video-type" disabled>
+            <option value="none">— Select for Premium —</option>
+            <option value="talking_head">Talking-Head Reel</option>
+            <option value="explainer">Educational Explainer</option>
+            <option value="product_demo">Product / App Demo</option>
+            <option value="brand_showreel">Brand Showreel</option>
+            <option value="ai_broll">AI-Generated B-Roll</option>
+            <option value="longform_shorts">Long-Form → Shorts</option>
+            <option value="avatar">Avatar / Presenter</option>
+            <option value="data_viz">Data Visualization</option>
+            <option value="motion_graphics">Motion Graphics</option>
+          </select>
+        </div>
+      </div>
+      <div id="tier-info" style="font-size:12px;color:var(--text-muted);margin-top:8px;padding:0 4px;"></div>
+      <div id="skill-tags" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;"></div>
+    </div>
+
+    <!-- Voice & Music Picker -->
+    <div class="picker-section">
+      <div class="section-label">Voice & Music</div>
+      <div class="picker-grid">
+        <div class="picker-box">
+          <div class="picker-box-title">Voice</div>
+          <div id="voice-picker">
+            <div class="voice-option" data-engine="f5" data-voice="aaryan" onclick="selectVoice(this)" style="opacity:0.5;pointer-events:none">
+              <span class="vo-name">Aaryan <span class="vo-desc">(Voice Clone — model not downloaded)</span></span>
+              <button class="vo-play-btn" onclick="event.stopPropagation();previewVoice('f5','aaryan',this)">▶</button>
+            </div>
+            <div class="voice-option selected" data-engine="edge" data-voice="en-US-GuyNeural" onclick="selectVoice(this)">
+              <span class="vo-name">Guy <span class="vo-desc">US Male, Energetic</span></span>
+              <button class="vo-play-btn" onclick="event.stopPropagation();previewVoice('edge','en-US-GuyNeural',this)">▶</button>
+            </div>
+            <div class="voice-option" data-engine="edge" data-voice="en-US-AndrewMultilingualNeural" onclick="selectVoice(this)">
+              <span class="vo-name">Andrew <span class="vo-desc">US Male, Confident</span></span>
+              <button class="vo-play-btn" onclick="event.stopPropagation();previewVoice('edge','en-US-AndrewMultilingualNeural',this)">▶</button>
+            </div>
+            <div class="voice-option" data-engine="edge" data-voice="en-US-AvaMultilingualNeural" onclick="selectVoice(this)">
+              <span class="vo-name">Ava <span class="vo-desc">US Female, Clear</span></span>
+              <button class="vo-play-btn" onclick="event.stopPropagation();previewVoice('edge','en-US-AvaMultilingualNeural',this)">▶</button>
+            </div>
+            <div class="voice-option" data-engine="edge" data-voice="en-IN-PrabhatNeural" onclick="selectVoice(this)">
+              <span class="vo-name">Prabhat <span class="vo-desc">Indian English</span></span>
+              <button class="vo-play-btn" onclick="event.stopPropagation();previewVoice('edge','en-IN-PrabhatNeural',this)">▶</button>
+            </div>
+            <div class="voice-option" data-engine="edge" data-voice="hi-IN-MadhurNeural" onclick="selectVoice(this)">
+              <span class="vo-name">Madhur <span class="vo-desc">Hindi, Warm</span></span>
+              <button class="vo-play-btn" onclick="event.stopPropagation();previewVoice('edge','hi-IN-MadhurNeural',this)">▶</button>
+            </div>
+          </div>
+        </div>
+        <div class="picker-box">
+          <div class="picker-box-title">Background Music</div>
+          <div id="bgm-picker">
+            <div class="bgm-option selected" data-bgm="assets/brand/bgm/tech-beat.wav" onclick="selectBGM(this)">
+              <span class="vo-name">Tech Beat</span>
+              <button class="vo-play-btn" onclick="event.stopPropagation();previewBGM('/assets/brand/bgm/tech-beat.wav',this)">▶</button>
+            </div>
+            <div class="bgm-option" data-bgm="none" onclick="selectBGM(this)">
+              <span class="vo-name">No Music</span>
+            </div>
+          </div>
+          <div style="margin-top:12px;font-size:11px;color:var(--text-dim)">
+            Add more .wav files to <code>assets/brand/bgm/</code> and they'll appear here.
+          </div>
+        </div>
+      </div>
+    </div>
+    <audio id="preview-audio" style="display:none"></audio>
+
+    <!-- Settings -->
+    <div class="settings-grid" style="grid-template-columns: 1fr 1fr;">
+      <div class="setting-group">
+        <label>Style</label>
+        <select id="setting-style">
+          <option value="light">Light (Editorial)</option>
+          <option value="dark">Dark (Tech Grid)</option>
+        </select>
+      </div>
+      <div class="setting-group">
+        <label>Duration (seconds)</label>
+        <input type="number" id="setting-duration" value="30" min="10" max="90" step="5">
+      </div>
+    </div>
+
+    <!-- Generate Button -->
+    <button class="generate-btn" id="generate-btn" onclick="generateVideo()">
+      Generate Video
+    </button>
+
+    <!-- Progress -->
+    <div class="progress-section" id="progress-section">
+      <div class="progress-status">
+        <div class="status-dot" id="status-dot"></div>
+        <span id="status-text">Starting pipeline...</span>
+      </div>
+      <div class="progress-bar-wrap">
+        <div class="progress-bar" id="progress-bar"></div>
+      </div>
+      <div class="step-tracker" id="step-tracker"></div>
+      <details style="margin-top:8px">
+        <summary style="font-size:12px;color:var(--text-dim);cursor:pointer;font-weight:600;">Show raw logs</summary>
+        <div class="log-box" id="log-box" style="margin-top:8px"></div>
+      </details>
+    </div>
+
+    <!-- Success Banner -->
+    <div class="success-banner" id="success-banner">
+      Video generated successfully! Check the sidebar.
+    </div>
+  </main>
+</div>
+
+<!-- Video Player Modal -->
+<div class="modal-overlay" id="modal" onclick="closeModal(event)">
+  <div class="modal-content" onclick="event.stopPropagation()">
+    <video class="modal-video" id="modal-video" controls></video>
+    <div class="modal-info">
+      <span class="modal-title" id="modal-title"></span>
+      <button class="modal-close" onclick="closeModal()">Close</button>
+    </div>
+  </div>
+</div>
+
+<script>
+let currentJobId = null;
+let pollInterval = null;
+let activeTab = 'write';
+
+const SKILL_CHAIN = {
+  quick: ['/hyperframes', '/gsap', '/hyperframes-cli', '/captions-overlay', '/ffmpeg'],
+  standard: ['/hyperframes', '/gsap', '/hyperframes-cli', '/captions-overlay', '/ffmpeg',
+             '/motion-doctrine', '/cut-the-curve', '/seam-craft', '/hyperframes-registry',
+             '/style-library', '/sound-effects', '/music'],
+  types: {
+    talking_head:    ['/ghost-editor', '/short-form-edit', '/facecammaxxing', '/cut-silences', '/cut-mistakes'],
+    explainer:       ['/anything2explainer', '/animation-styles', '/manim-composer', '/manimce-best-practices', '/d3-viz'],
+    product_demo:    ['/website-to-hyperframes', '/oversized-cursor', '/playwright-recording', '/threejs-fundamentals'],
+    brand_showreel:  ['/motion-showreel', '/visual-style', '/changelog-video'],
+    ai_broll:        ['/ltx2', '/ai-video-gen', '/flux-best-practices', '/bfl-api'],
+    longform_shorts: ['/claude-shorts', '/video-storytelling', '/edit-video', '/video-understand'],
+    avatar:          ['/avatar-video', '/create-video', '/text-to-speech', '/elevenlabs', '/video-translate'],
+    data_viz:        ['/d3-viz', '/beautiful-mermaid', '/threejs-geometry', '/threejs-lighting'],
+    motion_graphics: ['/threejs-fundamentals', '/threejs-shaders', '/threejs-postprocessing', '/lottie-bodymovin']
+  }
+};
+
+function updateTierInfo() {
+  const tier = document.getElementById('setting-tier').value;
+  const typeSelect = document.getElementById('setting-video-type');
+  const info = document.getElementById('tier-info');
+  const tags = document.getElementById('skill-tags');
+
+  typeSelect.disabled = tier !== 'premium';
+  if (tier !== 'premium') typeSelect.value = 'none';
+
+  const descriptions = {
+    quick: 'Fast draft — core rendering + captions + audio normalization. Good for testing ideas.',
+    standard: 'Publish-ready — adds professional motion doctrine, transitions, registry blocks, AI audio.',
+    premium: 'Maximum quality — standard + specialized skills for your video type. Select a type below.'
+  };
+  info.textContent = descriptions[tier];
+
+  let skills = [];
+  if (tier === 'quick') {
+    skills = SKILL_CHAIN.quick.map(s => ({ name: s, cls: 'core' }));
+  } else {
+    skills = SKILL_CHAIN.quick.map(s => ({ name: s, cls: 'core' }));
+    const extra = SKILL_CHAIN.standard.filter(s => !SKILL_CHAIN.quick.includes(s));
+    skills = skills.concat(extra.map(s => ({ name: s, cls: 'quality' })));
+  }
+
+  if (tier === 'premium') {
+    const vtype = typeSelect.value;
+    if (vtype !== 'none' && SKILL_CHAIN.types[vtype]) {
+      skills = skills.concat(SKILL_CHAIN.types[vtype].map(s => ({ name: s, cls: 'type' })));
+    }
+  }
+
+  tags.innerHTML = skills.map(s => `<span class="skill-tag ${s.cls}">${s.name}</span>`).join('');
+}
+
+// Also update on video type change
+document.getElementById('setting-video-type').addEventListener('change', updateTierInfo);
+
+// ── Voice & Music selection ──
+let selectedVoice = { engine: 'edge', voice: 'en-US-GuyNeural' };
+let selectedBGM = 'assets/brand/bgm/tech-beat.wav';
+
+function selectVoice(el) {
+  document.querySelectorAll('.voice-option').forEach(v => v.classList.remove('selected'));
+  el.classList.add('selected');
+  selectedVoice = { engine: el.dataset.engine, voice: el.dataset.voice };
+}
+
+function selectBGM(el) {
+  document.querySelectorAll('.bgm-option').forEach(b => b.classList.remove('selected'));
+  el.classList.add('selected');
+  selectedBGM = el.dataset.bgm;
+}
+
+async function previewVoice(engine, voice, btn) {
+  const audio = document.getElementById('preview-audio');
+  audio.pause();
+  btn.classList.add('loading');
+  btn.textContent = '...';
+  try {
+    const res = await fetch('/api/voice-preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ engine, voice })
+    });
+    const data = await res.json();
+    if (data.url) {
+      audio.src = data.url;
+      audio.play();
+    }
+  } catch (e) {
+    console.error('Preview failed:', e);
+  }
+  btn.classList.remove('loading');
+  btn.textContent = '▶';
+}
+
+function previewBGM(url, btn) {
+  const audio = document.getElementById('preview-audio');
+  audio.pause();
+  audio.src = url;
+  audio.currentTime = 0;
+  audio.play();
+  setTimeout(() => audio.pause(), 6000);
+}
+
+// ── Tab switching ──
+function switchTab(tab) {
+  activeTab = tab;
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === tab));
+  document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+  document.getElementById(`panel-${tab}`).classList.add('active');
+}
+
+// ── Load video history ──
+async function loadVideos() {
+  try {
+    const res = await fetch('/api/videos');
+    const videos = await res.json();
+    const list = document.getElementById('video-list');
+    const empty = document.getElementById('sidebar-empty');
+    const count = document.getElementById('video-count');
+
+    count.textContent = videos.length;
+
+    if (videos.length === 0) {
+      empty.style.display = 'block';
+      return;
+    }
+    empty.style.display = 'none';
+
+    list.innerHTML = videos.map(v => `
+      <div class="video-card" onclick="playVideo('${v.url}', '${v.topic.replace(/'/g, "\\'")}')">
+        <button class="video-delete-btn" title="Delete video and all artifacts" onclick="event.stopPropagation();deleteVideo('${v.filename}','${v.topic.replace(/'/g, "\\'")}')">✕</button>
+        <div class="video-card-title">${escapeHtml(v.topic)}</div>
+        <div class="video-card-meta">
+          <span>${v.created}</span>
+          <span>${v.duration ? v.duration + 's' : ''}</span>
+          <span>${v.size_mb} MB</span>
+        </div>
+      </div>
+    `).join('');
+  } catch (e) {
+    console.error('Failed to load videos:', e);
+  }
+}
+
+// ── Video player modal ──
+function playVideo(url, title) {
+  const modal = document.getElementById('modal');
+  const video = document.getElementById('modal-video');
+  const titleEl = document.getElementById('modal-title');
+  video.src = url;
+  titleEl.textContent = title;
+  modal.classList.add('active');
+  video.play();
+}
+
+function closeModal(e) {
+  if (e && e.target !== document.getElementById('modal')) return;
+  const modal = document.getElementById('modal');
+  const video = document.getElementById('modal-video');
+  video.pause();
+  video.src = '';
+  modal.classList.remove('active');
+}
+
+async function deleteVideo(filename, topic) {
+  if (!confirm(`Delete "${topic}" and all its project files?`)) return;
+  try {
+    const res = await fetch(`/api/delete/${filename}`, { method: 'POST' });
+    const data = await res.json();
+    if (data.deleted) {
+      loadVideos();
+    }
+  } catch (e) {
+    console.error('Delete failed:', e);
+  }
+}
+
+// ── AI Script Generation ──
+async function generateAIScript() {
+  const topic = document.getElementById('ai-topic').value.trim();
+  if (!topic) return;
+
+  const btn = document.getElementById('ai-generate-btn');
+  const result = document.getElementById('ai-result');
+  const notice = document.getElementById('ai-notice');
+  const duration = parseInt(document.getElementById('setting-duration').value) || 30;
+
+  btn.disabled = true;
+  btn.textContent = 'Generating...';
+  result.textContent = 'Thinking...';
+  result.classList.remove('has-content');
+  notice.style.display = 'none';
+
+  try {
+    const res = await fetch('/api/ai-script', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ topic, duration })
+    });
+    const data = await res.json();
+
+    if (data.script) {
+      result.textContent = data.script;
+      result.classList.add('has-content');
+      document.getElementById('script-input').value = data.script;
+      document.getElementById('topic-input').value = topic;
+    }
+    if (data.error && data.message) {
+      notice.textContent = data.message;
+      notice.style.display = 'block';
+    }
+  } catch (e) {
+    notice.textContent = 'Failed to connect to AI service: ' + e.message;
+    notice.style.display = 'block';
+  }
+
+  btn.disabled = false;
+  btn.textContent = 'Generate Script';
+}
+
+// ── Generate Video ──
+async function generateVideo() {
+  const btn = document.getElementById('generate-btn');
+  const progressSection = document.getElementById('progress-section');
+  const successBanner = document.getElementById('success-banner');
+
+  const script = document.getElementById('script-input').value.trim();
+  const topic = document.getElementById('topic-input').value.trim() || 'AI Tools Demo';
+  const style = document.getElementById('setting-style').value;
+  const voiceEngine = selectedVoice.engine;
+  const voiceName = selectedVoice.voice;
+  const duration = parseInt(document.getElementById('setting-duration').value) || 30;
+  const tier = document.getElementById('setting-tier').value;
+  const videoType = document.getElementById('setting-video-type').value;
+  const bgm = selectedBGM;
+
+  btn.disabled = true;
+  btn.textContent = 'Generating...';
+  progressSection.classList.add('active');
+  successBanner.classList.remove('active');
+  document.getElementById('log-box').innerHTML = '';
+  document.getElementById('progress-bar').style.width = '0%';
+  document.getElementById('status-text').textContent = 'Starting pipeline...';
+  document.getElementById('status-dot').className = 'status-dot';
+
+  try {
+    const res = await fetch('/api/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ script, topic, style, voiceEngine, voiceName, duration, tier, videoType, bgm })
+    });
+    const data = await res.json();
+    currentJobId = data.jobId;
+    startPolling();
+  } catch (e) {
+    btn.disabled = false;
+    btn.textContent = 'Generate Video';
+    document.getElementById('status-text').textContent = 'Failed to start: ' + e.message;
+    document.getElementById('status-dot').className = 'status-dot failed';
+  }
+}
+
+function startPolling() {
+  if (pollInterval) clearInterval(pollInterval);
+  let lastLogCount = 0;
+
+  pollInterval = setInterval(async () => {
+    if (!currentJobId) return;
+    try {
+      const res = await fetch(`/api/jobs/${currentJobId}`);
+      const job = await res.json();
+
+      // Update logs and step tracker
+      const logBox = document.getElementById('log-box');
+      const tracker = document.getElementById('step-tracker');
+      if (job.logs && job.logs.length > lastLogCount) {
+        const newLogs = job.logs.slice(lastLogCount);
+        newLogs.forEach(line => {
+          const div = document.createElement('div');
+          if (line.startsWith('[STEP]') || line.startsWith('[DONE]') || line.startsWith('[COMPLETE]')) {
+            div.className = line.startsWith('[DONE]') || line.startsWith('[COMPLETE]') ? 'log-line-done' : 'log-line-step';
+          } else if (line.startsWith('[INFO]') || line.startsWith('[ERROR]')) {
+            div.className = line.startsWith('[ERROR]') ? 'log-line-step' : 'log-line-info';
+          }
+          div.textContent = line;
+          logBox.appendChild(div);
+        });
+        logBox.scrollTop = logBox.scrollHeight;
+        lastLogCount = job.logs.length;
+      }
+
+      // Build step tracker from [STEP] and [DONE] markers
+      const allLogs = (job.logs || []);
+      const steps = [];
+      const doneSet = new Set();
+      allLogs.forEach(line => {
+        if (line.startsWith('[STEP] ')) {
+          const name = line.slice(7);
+          if (!steps.find(s => s.name === name)) steps.push({ name });
+        }
+        if (line.startsWith('[DONE] ')) doneSet.add(line.slice(7));
+      });
+      const hasFailed = job.status === 'failed';
+      tracker.innerHTML = steps.map((s, idx) => {
+        const isDone = doneSet.has(s.name);
+        const isLast = idx === steps.length - 1;
+        const isActive = !isDone && isLast && !hasFailed;
+        const isFailed = !isDone && isLast && hasFailed;
+        const cls = isDone ? 'done' : isFailed ? 'failed' : isActive ? 'active' : '';
+        const icon = isDone ? '✓' : isFailed ? '✕' : isActive ? '' : '';
+        return `<div class="step-row ${cls}"><div class="step-icon">${icon}</div>${s.name}</div>`;
+      }).join('');
+
+      // Progress bar from step completion
+      const pct = steps.length > 0 ? Math.round((doneSet.size / (steps.length + 1)) * 100) : 5;
+      if (job.status === 'completed') document.getElementById('progress-bar').style.width = '100%';
+      else document.getElementById('progress-bar').style.width = pct + '%';
+
+      // Status text from latest active step
+      const activeStep = steps.filter(s => !doneSet.has(s.name)).map(s => s.name)[0];
+      if (job.status === 'completed') document.getElementById('status-text').textContent = 'Complete!';
+      else if (job.status === 'failed') document.getElementById('status-text').textContent = 'Pipeline failed';
+      else if (activeStep) document.getElementById('status-text').textContent = activeStep + '...';
+      else document.getElementById('status-text').textContent = 'Processing...';
+
+      // Handle completion
+      if (job.status === 'completed' || job.status === 'failed') {
+        clearInterval(pollInterval);
+        pollInterval = null;
+        currentJobId = null;
+
+        const btn = document.getElementById('generate-btn');
+        btn.disabled = false;
+        btn.textContent = 'Generate Video';
+
+        if (job.status === 'completed') {
+          document.getElementById('status-dot').className = 'status-dot done';
+          document.getElementById('success-banner').classList.add('active');
+          loadVideos();
+        } else {
+          document.getElementById('status-dot').className = 'status-dot failed';
+        }
+      }
+    } catch (e) {
+      console.error('Poll error:', e);
+    }
+  }, 1500);
+}
+
+function escapeHtml(str) {
+  const div = document.createElement('div');
+  div.textContent = str;
+  return div.innerHTML;
+}
+
+// ── Keyboard shortcut ──
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeModal();
+  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+    e.preventDefault();
+    if (!document.getElementById('generate-btn').disabled) generateVideo();
+  }
+});
+
+// ── Init ──
+loadVideos();
+updateTierInfo();
+setInterval(loadVideos, 30000);
+</script>
+</body>
+</html>

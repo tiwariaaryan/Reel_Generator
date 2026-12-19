@@ -1,0 +1,8 @@
+node_modules/
+venv/
+skills/
+export/
+.DS_Store
+__pycache__/
+*.pyc
+.env

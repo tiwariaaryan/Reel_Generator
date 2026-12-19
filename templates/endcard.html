@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1080, height=1920">
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    width: 1080px;
+    height: 1920px;
+    background: rgba(17, 17, 17, 0.92);
+    font-family: 'Inter', sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+  }
+
+  .profile-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 24px;
+    opacity: 0;
+    transform: scale(0.9);
+  }
+
+  .dp {
+    width: 160px;
+    height: 160px;
+    border-radius: 50%;
+    border: 3px solid rgba(255,255,255,0.2);
+    object-fit: cover;
+    background: #333;
+  }
+
+  .name {
+    font-size: 48px;
+    font-weight: 800;
+    color: #FFFFFF;
+  }
+
+  .handle {
+    font-size: 30px;
+    font-weight: 500;
+    color: rgba(255,255,255,0.6);
+    margin-top: -12px;
+  }
+
+  .follow-btn {
+    background: #E66A2C;
+    color: white;
+    font-size: 28px;
+    font-weight: 700;
+    padding: 18px 64px;
+    border-radius: 40px;
+    margin-top: 16px;
+    letter-spacing: 1px;
+  }
+
+  .motto {
+    font-size: 22px;
+    font-weight: 400;
+    color: rgba(255,255,255,0.4);
+    text-align: center;
+    max-width: 700px;
+    margin-top: 24px;
+    line-height: 1.5;
+  }
+</style>
+</head>
+<body>
+
+<div id="root" data-composition-id="endcard" data-start="0" data-duration="5" data-width="1080" data-height="1920">
+
+  <div class="profile-card clip" id="profile-card" data-start="0" data-duration="5">
+    <img class="dp" id="dp-img" src="assets/brand/dp.jpg" alt="Aaryan">
+    <div class="name">Aaryan</div>
+    <div class="handle">@zerolatency.ai</div>
+    <div class="follow-btn" id="follow-btn">Follow</div>
+    <div class="motto">Exploring the AI revolution, simplifying complex technologies, and sharing what matters for the future.</div>
+  </div>
+
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.12.7/dist/gsap.min.js"></script>
+<script>
+document.getElementById('dp-img').onerror = function() { this.style.background = '#E66A2C'; };
+
+window.__timelines = window.__timelines || {};
+const tl = gsap.timeline({ paused: true });
+window.__timelines["endcard"] = tl;
+
+tl.to('#profile-card', { opacity: 1, scale: 1, duration: 0.5, ease: 'back.out(1.4)' }, 0.2);
+tl.to('#follow-btn', { scale: 1.05, duration: 0.3, ease: 'power2.out', yoyo: true, repeat: 1 }, 1.5);
+
+window.setTime = function(t) { tl.seek(t); };
+window.setFrame = function(f) { tl.seek(f / 30); };
+
+document.addEventListener('click', () => {
+  tl.seek(0);
+  tl.play();
+});
+</script>
+</body>
+</html>

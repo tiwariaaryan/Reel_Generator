@@ -1,0 +1,169 @@
+{
+  "version": "1.0",
+  "description": "Skill profiles for Claude Influence video generation. Maps quality tiers and video types to skill chains.",
+
+  "tiers": {
+    "quick": {
+      "label": "Quick Draft",
+      "description": "Fast render, 5 core skills. Good for testing and iteration.",
+      "skills": [
+        "/hyperframes",
+        "/gsap",
+        "/hyperframes-cli",
+        "/captions-overlay",
+        "/ffmpeg"
+      ],
+      "estimated_time": "2-3 min",
+      "quality": "draft"
+    },
+    "standard": {
+      "label": "Standard (Publish-Ready)",
+      "description": "12 skills. Professional motion, transitions, audio. Default for published reels.",
+      "skills": [
+        "/hyperframes",
+        "/gsap",
+        "/hyperframes-cli",
+        "/captions-overlay",
+        "/ffmpeg",
+        "/motion-doctrine",
+        "/cut-the-curve",
+        "/seam-craft",
+        "/hyperframes-registry",
+        "/style-library",
+        "/sound-effects",
+        "/music"
+      ],
+      "estimated_time": "5-8 min",
+      "quality": "publish"
+    },
+    "premium": {
+      "label": "Premium (Hero Content)",
+      "description": "Standard + 2-5 type-specific skills. Maximum quality.",
+      "skills": "standard + video_type skills",
+      "estimated_time": "10-20 min",
+      "quality": "hero"
+    }
+  },
+
+  "video_types": {
+    "talking_head": {
+      "label": "Talking-Head Reel",
+      "description": "Raw footage → polished reel with motion graphics and effects",
+      "add_skills": [
+        "/ghost-editor",
+        "/short-form-edit",
+        "/facecammaxxing",
+        "/cut-silences",
+        "/cut-mistakes"
+      ],
+      "max_pick": 3
+    },
+    "explainer": {
+      "label": "Educational Explainer",
+      "description": "Topic → code-drawn animated explainer video",
+      "add_skills": [
+        "/anything2explainer",
+        "/animation-styles",
+        "/manim-composer",
+        "/manimce-best-practices",
+        "/d3-viz"
+      ],
+      "max_pick": 3
+    },
+    "product_demo": {
+      "label": "Product / App Demo",
+      "description": "Website or app → demo video with cursor and 3D",
+      "add_skills": [
+        "/website-to-hyperframes",
+        "/oversized-cursor",
+        "/playwright-recording",
+        "/threejs-fundamentals",
+        "/threejs-materials"
+      ],
+      "max_pick": 3
+    },
+    "brand_showreel": {
+      "label": "Brand Showreel",
+      "description": "10-30s brand/motion design showreel",
+      "add_skills": [
+        "/motion-showreel",
+        "/visual-style",
+        "/changelog-video",
+        "/threejs-animation",
+        "/threejs-postprocessing"
+      ],
+      "max_pick": 3
+    },
+    "ai_broll": {
+      "label": "AI-Generated B-Roll",
+      "description": "AI-generated video clips and backgrounds",
+      "add_skills": [
+        "/ltx2",
+        "/ai-video-gen",
+        "/flux-best-practices",
+        "/bfl-api"
+      ],
+      "max_pick": 3
+    },
+    "longform_shorts": {
+      "label": "Long-Form → Shorts",
+      "description": "Extract 8-12 viral clips from long-form video",
+      "add_skills": [
+        "/claude-shorts",
+        "/video-storytelling",
+        "/edit-video",
+        "/video-understand"
+      ],
+      "max_pick": 3
+    },
+    "avatar": {
+      "label": "Avatar / Presenter",
+      "description": "AI avatar presenter with custom scenes",
+      "add_skills": [
+        "/avatar-video",
+        "/create-video",
+        "/text-to-speech",
+        "/elevenlabs",
+        "/video-translate"
+      ],
+      "max_pick": 3
+    },
+    "data_viz": {
+      "label": "Data Visualization",
+      "description": "Charts, diagrams, and data-driven motion graphics",
+      "add_skills": [
+        "/d3-viz",
+        "/beautiful-mermaid",
+        "/threejs-geometry",
+        "/threejs-lighting"
+      ],
+      "max_pick": 3
+    },
+    "motion_graphics": {
+      "label": "Pure Motion Graphics",
+      "description": "Abstract animated video with 3D and effects",
+      "add_skills": [
+        "/threejs-fundamentals",
+        "/threejs-shaders",
+        "/threejs-postprocessing",
+        "/lottie-bodymovin",
+        "/framer-motion"
+      ],
+      "max_pick": 3
+    }
+  },
+
+  "always_on_rules": [
+    "rules/brand-identity.md",
+    "rules/reel-style.md"
+  ],
+
+  "verification_gates": [
+    "hyperframes check (zero errors)",
+    "hyperframes snapshot (visual review)",
+    "caption sync verification",
+    "loudness check (-14 LUFS ±1)",
+    "transition seam check (no white flash)",
+    "end-card @zerolatency.ai present"
+  ]
+}
